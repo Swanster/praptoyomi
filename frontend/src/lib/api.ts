@@ -1,9 +1,20 @@
+import { headers } from 'next/headers';
 import type {
   Source, Manga, Chapter, ChapterPages, LibraryEntry, Progress, CatalogSource,
 } from './types';
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, {
+  // Server Components run with no `window`; `fetch` there requires an absolute URL.
+  // Build it from the inbound request's Host header. The `/api/:path*` rewrite in
+  // next.config.mjs then forwards the request to the FastAPI backend.
+  let url = path;
+  if (typeof window === 'undefined') {
+    const h = headers();
+    const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000';
+    const proto = h.get('x-forwarded-proto') ?? 'http';
+    url = `${proto}://${host}${path}`;
+  }
+  const r = await fetch(url, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
   });
