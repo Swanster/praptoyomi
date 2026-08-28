@@ -22,4 +22,4 @@ Task 12.1: complete (commit f6cfef4; moved 6 paths into app/(shell)/ so the shel
 Task 13: complete (commit e1be2887; static contract verification green — 53/53 backend tests, tsc clean, no browser-visible :8000/:4567/NEXT_PUBLIC_API_BASE, next.config.mjs rewrite proxying /api/:path* confirmed at runtime; dynamic §8.2 7-flow browser walk deferred — no Docker daemon in this env; report at .superpowers/sdd/komik-reader/task-13-report.md)
 
 Backend is feature-complete and tested.
-Task 14: complete (commit 357dc14 + 94b0e7f; CORS_ORIGINS and PROXY_ALLOWED_HOSTS now JSON-encoded in docker-compose.yml so pydantic-settings v2 can parse them; compose env fix committed; dynamic backend-boots-clean + 3/3 curl probes deferred — no Docker daemon access in this session, user to run `docker compose down && docker compose up -d --build` + the three curl probes)
+Task 15: complete (commit 5a57299; lib/api.ts http() now uses headers() to build an absolute URL on the server, keeping relative-URL behavior on the client; fixes `Failed to parse URL from /api/settings/nsfw_enabled` for all server components that call the typed API helpers; tsc clean)
