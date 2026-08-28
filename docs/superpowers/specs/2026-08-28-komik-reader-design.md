@@ -100,7 +100,7 @@ CREATE TABLE keiyoushi_sources (
 -- NO is_enabled column: SourceType has none. NSFW is contentWarning != SAFE.
 CREATE TABLE sources (
     id TEXT PRIMARY KEY,                     -- SourceType.id (LongString)
-    package_name TEXT NOT NULL,              -- SourceType.extension.packageName
+    package_name TEXT NOT NULL,              -- SourceType.extension.pkgName (Suwayomi's field is pkgName, not packageName)
     display_name TEXT NOT NULL,              -- SourceType.displayName
     name TEXT NOT NULL,                      -- SourceType.name
     lang TEXT NOT NULL,                      -- SourceType.lang
@@ -248,18 +248,18 @@ type ChapterType {
 
 | Purpose | Operation | Args / Key fields |
 |---|---|---|
-| List all known sources (any install state) | `Query.sources(first)` | `nodes { id, displayName, name, lang, iconUrl, homeUrl, isNsfw, contentWarning, isConfigurable, extension { packageName, name, versionName, isInstalled } }`. **There is no `isInstalled` filter on `SourceType`.** Filter on `extension.isInstalled` requires a nested filter (TBD — see §3.3). For MVP we filter in Python after fetch. |
-| Single source | `Query.source(id: LongString!)` | same as above for one id |
-| Browse popular | `Mutation.fetchSourceManga(input: {source: LongString!, type: POPULAR, page: Int!})` | `mangas { id, title, thumbnailUrl, sourceId, inLibrary, ... }`, `hasNextPage` |
+| List all known sources (any install state) | `Query.sources(first)` | `nodes { id, displayName, name, lang, iconUrl, homeUrl, isNsfw, contentWarning, isConfigurable, extension { pkgName, name, versionName, isInstalled } }`. **Note: `ExtensionType.pkgName` is the field name in the Suwayomi schema, not `packageName`.** There is no `isInstalled` filter on `SourceType`; we filter in Python after fetch (see §3.3). |
+| Single source | `Query.source(id: LongString!)` | same selection as above for one id |
+| Browse popular | `Mutation.fetchSourceManga(input: {source: LongString!, type: POPULAR, page: Int!})` | `mangas { id, title, thumbnailUrl, sourceId, inLibrary, artist, author, status, genre }`, `hasNextPage` |
 | Browse latest | `fetchSourceManga(input: {source, type: LATEST, page})` | (only if `SourceType.supportsLatest`) |
 | Search | `fetchSourceManga(input: {source, type: SEARCH, page, query})` | |
-| Manga + chapters | `Mutation.fetchMangaAndChapters(input: {id: Int!})` (**not** deprecated `fetchManga`/`fetchChapters`) | `manga { ... }`, `chapters(first: 500) { nodes { id, name, chapterNumber, uploadDate, pageCount, isRead, lastPageRead, scanlator, url, sourceOrder } }` |
+| Manga + chapters | `Mutation.fetchMangaAndChapters(input: {id: Int!, fetchManga: Boolean!, fetchChapters: Boolean!})` (**not** deprecated `fetchManga`/`fetchChapters`) | payload: `manga: MangaType!` and `chapters: [ChapterType!]!` (a **plain array**, NOT a connection). Both `fetchManga` and `fetchChapters` are required booleans on the input. We send `fetchManga: true, fetchChapters: true` to get both. |
 | Chapter pages | `Mutation.fetchChapterPages(input: {chapterId: Int!, format?: String})` | `pages: [String!]`, `chapter { id, mangaId, sourceId, pageCount }` |
-| Push progress | `Mutation.updateChapter(input: {id: Int!, patch: UpdateChapterPatchInput!})` | patch: `{lastPageRead?, isRead?, isBookmarked?}` |
-| **Add/remove manga from library** | `Mutation.updateManga(input: {id: Int!, patch: {inLibrary: Boolean!}})` | `manga { id, inLibrary }`. **`updateMangaCategories` is NOT used for add/remove** — it only assigns an existing library manga to a category. |
+| Push progress | `Mutation.updateChapter(input: {id: Int!, patch: UpdateChapterPatchInput!})` | patch: `{lastPageRead?: Int, isRead?: Boolean, isBookmarked?: Boolean}` (all optional) |
+| **Add/remove manga from library** | `Mutation.updateManga(input: {id: Int!, patch: {inLibrary: Boolean}})` | `manga: MangaType!`. **`UpdateMangaPatchInput.inLibrary` is nullable** (`Boolean`, not `Boolean!`). **`updateMangaCategories` is NOT used for add/remove** — it only assigns an existing library manga to a category. |
 | Move manga between categories (deferred) | `Mutation.updateMangaCategories(input: {...})` | out of scope for MVP |
-| List extensions (any) | `Query.extensions(first, filter: {isInstalled: {equalTo: true}})` | `nodes { packageName, name, lang, versionName, isInstalled, hasUpdate, contentWarning, iconUrl, source { nodes { id, lang, name, displayName, isNsfw } } }` |
-| Install / uninstall extension | `Mutation.updateExtension(input: {id: String!, patch: UpdateExtensionPatchInput!})` | id is `packageName`; patch is exactly one of `{install: true}` or `{uninstall: true}` or `{update: true}`. **No enable/disable.** |
+| List extensions (any) | `Query.extensions(condition, filter, order, first: Int, last: Int, offset: Int): ExtensionNodeList!` | `nodes { pkgName, name, lang, versionName, isInstalled, hasUpdate, contentWarning, iconUrl, source { nodes { id, lang, name, displayName, isNsfw } } }`. We pass `filter: {isInstalled: {equalTo: true}}` and `first: 500`. |
+| Install / uninstall extension | `Mutation.updateExtension(input: {id: String!, patch: UpdateExtensionPatchInput!})` | `id` is the `ExtensionType.pkgName`; patch is exactly one of `{install: true}` or `{uninstall: true}` or `{update: true}`. **No enable/disable.** |
 | Add a Suwayomi extension store | `Mutation.addExtensionStore(input: {indexUrl})` (optional, one-time setup) | |
 
 ### 3.3 Filtering installed sources
@@ -277,14 +277,14 @@ type ChapterType {
 
 | ID | Type | Where from | Used for |
 |---|---|---|---|
-| `package_name` | `String` | Keiyoushi `extensions[].packageName` / Suwayomi `ExtensionType.pkgName` | "Install more" picker; `updateExtension.id` |
+| `pkg_name` | `String` | Keiyoushi `extensions[].packageName` / Suwayomi `ExtensionType.pkgName` | "Install more" picker; `updateExtension.id` (the `id` arg of `updateExtension` is the **pkgName string**) |
 | `source_id` | `LongString` | `SourceType.id` (assigned by Suwayomi) | All browse/read URLs in our API |
 | `manga_id` | `Int` | `MangaType.id` | Manga detail URL; library; progress FK |
 | `chapter_id` | `Int` | `ChapterType.id` | Chapter pages URL; progress FK; `updateChapter.id` |
 
-- A single Keiyoushi extension APK exposes **one `SourceType` per language it supports**. The same `package_name` can therefore map to many `source_id` values, one per `lang`.
-- Our `sources` table mirrors this: many rows with the same `package_name`, each with its own `source_id`.
-- Our API routes take `source_id` (LongString) in path params, **never** `package_name`. The "Install" button is the only place `package_name` is used; that POSTs to `/api/extensions/{package_name}/install`.
+- A single Keiyoushi extension APK exposes **one `SourceType` per language it supports**. The same `pkg_name` can therefore map to many `source_id` values, one per `lang`.
+- Our `sources` table mirrors this: many rows with the same `pkg_name`, each with its own `source_id`.
+- Our API routes take `source_id` (LongString) in path params, **never** `pkg_name`. The "Install" button is the only place `pkg_name` is used; that POSTs to `/api/extensions/{pkg_name}/install`.
 
 ### 3.6 Keiyoushi `index.json` shape (verified)
 
@@ -623,5 +623,5 @@ These are explicitly deferred. The PRD's success metrics in §6 are still satisf
 | Stale data after library toggle | `manga:{id}` cache invalidated on every POST/DELETE `/library/...`; Suwayomi is the source of truth and is called first. |
 | Suwayomi restart loses local install state | Mount Suwayomi's data dir as a Docker volume. |
 | User expects a "disable source" toggle | Settings UI does not show one; uninstalling is documented in "Manage extensions" with a confirmation dialog. |
-| Mixed/NSFW confusion across Suwayomi vs Keiyoushi enums | `ContentWarning` mapping is isolated in `services/catalog.py`. Verified values: `SAFE`/`MIXED`/`NSFW` (Suwayomi) vs `CONTENT_WARNING_*` (Keiyoushi). |
 | Library button does nothing on Suwayomi (silent mirror) | Test asserts Suwayomi `updateManga` was called with `inLibrary: true/false` and that the response was inspected for confirmation. |
+| Selection drift from schema (e.g. `extension { packageName }` instead of `pkgName`, `chapters(first: ...){nodes...}` instead of plain array) | The pinned schema is the only source of truth. `lsp`/grep verification in `services/suwayomi.py` against `docs/superpowers/specs/suwayomi-schema.graphql` before each major refactor. |
