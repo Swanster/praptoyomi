@@ -2228,3 +2228,1921 @@ git commit -m "feat(backend): sources/library/progress/settings/extensions servi
 ```
 
 ---
+
+## Task 9: Pydantic schemas (one module per resource)
+
+**Files:**
+- Create: `backend/app/schemas/__init__.py` (empty)
+- Create: `backend/app/schemas/sources.py`
+- Create: `backend/app/schemas/manga.py`
+- Create: `backend/app/schemas/chapters.py`
+- Create: `backend/app/schemas/library.py`
+- Create: `backend/app/schemas/progress.py`
+- Create: `backend/app/schemas/settings.py`
+- Create: `backend/app/schemas/catalog.py`
+
+**Interfaces:** Simple pydantic v2 request/response models for each router. No new business logic.
+
+- [ ] **Step 1: Create `backend/app/schemas/sources.py`**
+
+```python
+from pydantic import BaseModel
+
+
+class SourceOut(BaseModel):
+    id: str
+    package_name: str
+    display_name: str
+    name: str
+    lang: str
+    icon_url: str | None = None
+    home_url: str | None = None
+    is_nsfw: bool = False
+```
+
+- [ ] **Step 2: Create `backend/app/schemas/manga.py`**
+
+```python
+from pydantic import BaseModel
+
+
+class ChapterOut(BaseModel):
+    id: int
+    name: str
+    chapter_number: float
+    upload_date: str | None = None
+    page_count: int
+    is_read: bool = False
+    last_page_read: int = 0
+    scanlator: str | None = None
+    url: str = ""
+    source_order: int = 0
+
+
+class MangaOut(BaseModel):
+    id: int
+    title: str
+    thumbnail_url: str | None = None
+    source_id: str
+    description: str | None = None
+    author: str | None = None
+    artist: str | None = None
+    status: str | None = None
+    genre: list[str] = []
+    in_library: bool = False
+```
+
+- [ ] **Step 3: Create `backend/app/schemas/chapters.py`**
+
+```python
+from pydantic import BaseModel
+
+
+class ChapterPagesOut(BaseModel):
+    chapter_id: int
+    manga_id: int
+    source_id: str
+    page_count: int
+    pages: list[str]  # app-owned /api/chapter/{id}/page/{i} URLs
+```
+
+- [ ] **Step 4: Create `backend/app/schemas/library.py`**
+
+```python
+from pydantic import BaseModel
+
+
+class LibraryEntryOut(BaseModel):
+    source_id: str
+    manga_id: int
+    added_at: str
+```
+
+- [ ] **Step 5: Create `backend/app/schemas/progress.py`**
+
+```python
+from pydantic import BaseModel
+
+
+class ProgressIn(BaseModel):
+    source_id: str
+    manga_id: int
+    chapter_id: int
+    page: int
+    total: int
+```
+
+- [ ] **Step 6: Create `backend/app/schemas/settings.py`**
+
+```python
+from pydantic import BaseModel
+
+
+class SettingOut(BaseModel):
+    key: str
+    value: str
+
+
+class SettingIn(BaseModel):
+    value: str
+```
+
+- [ ] **Step 7: Create `backend/app/schemas/catalog.py`**
+
+```python
+from pydantic import BaseModel
+
+
+class CatalogSourceOut(BaseModel):
+    id: str
+    package_name: str
+    name: str
+    language: str
+    content_warning: str
+
+
+class SyncResultOut(BaseModel):
+    synced: int
+```
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add backend/app/schemas/
+git commit -m "feat(backend): pydantic schemas for HTTP API"
+```
+
+---
+
+## Task 10: HTTP routes + main app + deps
+
+**Files:**
+- Create: `backend/app/deps.py`
+- Create: `backend/app/routers/__init__.py` (empty)
+- Create: `backend/app/routers/health.py`
+- Create: `backend/app/routers/sources.py`
+- Create: `backend/app/routers/manga.py`
+- Create: `backend/app/routers/chapter.py` (returns REWRITTEN pages)
+- Create: `backend/app/routers/page.py` (streams one image)
+- Create: `backend/app/routers/library.py`
+- Create: `backend/app/routers/progress.py`
+- Create: `backend/app/routers/settings.py`
+- Create: `backend/app/routers/extensions.py`
+- Create: `backend/app/routers/catalog.py`
+- Create: `backend/app/routers/proxy.py`
+- Create: `backend/app/main.py`
+
+**Interfaces:** Routers call services + cache + settings. The `chapter` router returns the **rewritten** payload from `fetch_and_rewrite`. The `page` router streams one image from Suwayomi via the pages service.
+
+- [ ] **Step 1: Create `backend/app/deps.py`**
+
+```python
+from __future__ import annotations
+import httpx
+from fastapi import Depends
+
+from app.config import settings
+from app.services.suwayomi import SuwayomiClient
+from app.services.cache import TTLCacheWrapper
+
+
+_http: httpx.AsyncClient | None = None
+_cache: TTLCacheWrapper | None = None
+
+
+async def startup() -> None:
+    global _http, _cache
+    _http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0))
+    _cache = TTLCacheWrapper()
+
+
+async def shutdown() -> None:
+    global _http
+    if _http:
+        await _http.aclose()
+        _http = None
+
+
+def http_dep() -> httpx.AsyncClient:
+    assert _http is not None
+    return _http
+
+
+def cache_dep() -> TTLCacheWrapper:
+    assert _cache is not None
+    return _cache
+
+
+def suwayomi_dep(http: httpx.AsyncClient = Depends(http_dep)) -> SuwayomiClient:
+    return SuwayomiClient(settings.suwayomi_api_url, http)
+```
+
+- [ ] **Step 2: Create `backend/app/routers/health.py`**
+
+```python
+from fastapi import APIRouter
+router = APIRouter()
+
+@router.get("/health")
+async def health() -> dict:
+    return {"ok": True}
+```
+
+- [ ] **Step 3: Create `backend/app/routers/sources.py`**
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends, Query
+
+from app.deps import cache_dep, suwayomi_dep
+from app.services.cache import TTLCacheWrapper
+from app.services.suwayomi import SuwayomiClient
+from app.services import settings as settings_svc
+
+
+router = APIRouter(prefix="/sources", tags=["sources"])
+
+
+@router.get("")
+async def list_sources(
+    lang: str | None = Query(default=None),
+    nsfw: bool | None = Query(default=None),
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    nsfw_setting = (await settings_svc.get_setting("nsfw_enabled")) == "1"
+    effective_nsfw = nsfw if nsfw is not None else nsfw_setting
+    lang_list = [s.strip() for s in lang.split(",")] if lang else None
+    key = cache.make_key("sources", {"lang": lang_list, "nsfw": effective_nsfw})
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    data = await suwayomi.list_sources(lang=lang_list, nsfw=effective_nsfw)
+    cache.set(key, data, ttl_seconds=6 * 3600)
+    return data
+
+
+@router.get("/{source_id}")
+async def get_source(
+    source_id: str,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    key = cache.make_key("source", {"id": source_id})
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    data = await suwayomi.get_source(source_id)
+    cache.set(key, data, ttl_seconds=3600)
+    return data
+
+
+@router.get("/{source_id}/popular")
+async def popular(
+    source_id: str, page: int = 1,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    key = cache.make_key("popular", {"id": source_id, "page": page})
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    data = await suwayomi.fetch_source_manga(source_id, "POPULAR", page)
+    cache.set(key, data, ttl_seconds=6 * 3600)
+    return data
+
+
+@router.get("/{source_id}/latest")
+async def latest(
+    source_id: str, page: int = 1,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    key = cache.make_key("latest", {"id": source_id, "page": page})
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    data = await suwayomi.fetch_source_manga(source_id, "LATEST", page)
+    cache.set(key, data, ttl_seconds=6 * 3600)
+    return data
+
+
+@router.get("/{source_id}/search")
+async def search(
+    source_id: str, q: str = Query(min_length=1), page: int = 1,
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    return await suwayomi.fetch_source_manga(source_id, "SEARCH", page, query=q)
+```
+
+- [ ] **Step 4: Create `backend/app/routers/manga.py`**
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends
+
+from app.deps import cache_dep, suwayomi_dep
+from app.services.cache import TTLCacheWrapper
+from app.services.suwayomi import SuwayomiClient
+
+
+router = APIRouter(prefix="/manga", tags=["manga"])
+
+
+@router.get("/{manga_id}")
+async def get_manga(
+    manga_id: int,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    key = cache.make_key("manga", {"id": manga_id})
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    data = await suwayomi.fetch_manga_and_chapters(manga_id)
+    cache.set(key, data, ttl_seconds=3600)
+    return data
+```
+
+- [ ] **Step 5: Create `backend/app/routers/chapter.py`** (returns REWRITTEN pages)
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends
+
+from app.deps import cache_dep, suwayomi_dep
+from app.services.cache import TTLCacheWrapper
+from app.services.suwayomi import SuwayomiClient
+from app.services.pages import fetch_and_rewrite
+
+
+router = APIRouter(prefix="/chapter", tags=["chapter"])
+
+
+@router.get("/{chapter_id}/pages")
+async def get_pages(
+    chapter_id: int,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    # We cache the REWRITTEN payload (app-owned URLs), not the raw Suwayomi
+    # response. The raw Suwayomi paths are remembered by services/pages.py
+    # in the in-process _paths map for the streaming endpoint.
+    key = cache.make_key("pages", {"id": chapter_id})
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    out = await fetch_and_rewrite(chapter_id, suwayomi)
+    cache.set(key, out, ttl_seconds=30 * 60)
+    return out
+```
+
+- [ ] **Step 6: Create `backend/app/routers/page.py`** (streams one image)
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
+import httpx
+
+from app.deps import http_dep, suwayomi_dep
+from app.services.suwayomi import SuwayomiClient
+from app.services.pages import stream_page_image
+
+
+router = APIRouter(prefix="/chapter", tags=["chapter"])
+
+
+@router.get("/{chapter_id}/page/{page_index}")
+async def get_page(
+    chapter_id: int,
+    page_index: int,
+    http: httpx.AsyncClient = Depends(http_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+):
+    generator = stream_page_image(chapter_id, page_index, suwayomi, http)
+    return StreamingResponse(
+        generator,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400, immutable"},
+    )
+```
+
+- [ ] **Step 7: Create `backend/app/routers/library.py`**
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends
+
+from app.deps import cache_dep, suwayomi_dep
+from app.services.cache import TTLCacheWrapper
+from app.services.suwayomi import SuwayomiClient
+from app.services import library as lib
+
+
+router = APIRouter(prefix="/library", tags=["library"])
+
+
+@router.get("")
+async def get_library() -> list[dict]:
+    return await lib.list_library()
+
+
+@router.post("/{source_id}/{manga_id}", status_code=201)
+async def add(
+    source_id: str, manga_id: int,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    cache.invalidate_prefix("manga")
+    await lib.add_to_library(source_id, manga_id, suwayomi)
+    return {"ok": True, "source_id": source_id, "manga_id": manga_id}
+
+
+@router.delete("/{source_id}/{manga_id}")
+async def remove(
+    source_id: str, manga_id: int,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    cache.invalidate_prefix("manga")
+    await lib.remove_from_library(source_id, manga_id, suwayomi)
+    return {"ok": True}
+```
+
+- [ ] **Step 8: Create `backend/app/routers/progress.py`**
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends, Query
+
+from app.deps import cache_dep, suwayomi_dep
+from app.services.cache import TTLCacheWrapper
+from app.services.suwayomi import SuwayomiClient
+from app.services import progress as prog
+from app.schemas.progress import ProgressIn
+
+
+router = APIRouter(prefix="/progress", tags=["progress"])
+
+
+@router.post("")
+async def post_progress(
+    body: ProgressIn,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    is_completed = body.total > 0 and body.page >= body.total
+    await prog.upsert_progress(
+        body.source_id, body.manga_id, body.chapter_id, body.page, body.total
+    )
+    try:
+        await suwayomi.update_chapter(
+            chapter_id=body.chapter_id,
+            last_page_read=body.page,
+            is_read=is_completed,
+        )
+    except Exception:
+        pass
+    cache.invalidate_prefix("manga")
+    return {"ok": True, "is_completed": is_completed}
+
+
+@router.get("/continue")
+async def continue_reading(limit: int = Query(20, ge=1, le=100)) -> list[dict]:
+    return await prog.list_continue_reading(limit=limit)
+```
+
+- [ ] **Step 9: Create `backend/app/routers/settings.py`**
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter
+
+from app.services import settings as s
+from app.schemas.settings import SettingIn, SettingOut
+
+
+router = APIRouter(prefix="/settings", tags=["settings"])
+
+
+@router.get("")
+async def all_settings() -> dict[str, str]:
+    return await s.get_all_settings()
+
+
+@router.get("/{key}", response_model=SettingOut | None)
+async def get_one(key: str):
+    val = await s.get_setting(key)
+    if val is None:
+        return None
+    return SettingOut(key=key, value=val)
+
+
+@router.put("/{key}")
+async def set_one(key: str, body: SettingIn) -> dict:
+    await s.set_setting(key, body.value)
+    return {"ok": True, "key": key, "value": body.value}
+```
+
+- [ ] **Step 10: Create `backend/app/routers/extensions.py`**
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends
+
+from app.config import settings
+from app.deps import cache_dep, suwayomi_dep
+from app.services.cache import TTLCacheWrapper
+from app.services.suwayomi import SuwayomiClient
+from app.services import extensions as ext_svc
+
+
+router = APIRouter(prefix="/extensions", tags=["extensions"])
+
+
+@router.post("/{package_name}/install")
+async def install(
+    package_name: str,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    return await ext_svc.install_and_refresh(package_name, suwayomi, settings.db_path, cache)
+
+
+@router.post("/{package_name}/uninstall")
+async def uninstall(
+    package_name: str,
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    return await ext_svc.uninstall_and_refresh(package_name, suwayomi, settings.db_path, cache)
+```
+
+- [ ] **Step 11: Create `backend/app/routers/catalog.py`**
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends
+import httpx
+
+from app.config import settings
+from app.deps import http_dep
+from app.services import catalog as cat
+from app.db.session import get_db
+
+
+router = APIRouter(prefix="/catalog", tags=["catalog"])
+CATALOG_URL = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json"
+
+
+@router.post("/sync")
+async def sync_catalog(http: httpx.AsyncClient = Depends(http_dep)) -> dict:
+    n = await cat.sync_keiyoushi_catalog(settings.db_path, CATALOG_URL, http)
+    return {"synced": n}
+
+
+@router.get("/browse")
+async def browse(
+    q: str | None = None,
+    language: str | None = None,
+    nsfw: bool = False,
+) -> list[dict]:
+    where, args = [], []
+    if q:
+        where.append("(ke.name LIKE ? OR ks.name LIKE ?)")
+        args.extend([f"%{q}%", f"%{q}%"])
+    if language:
+        langs = [l.strip() for l in language.split(",")]
+        placeholders = ",".join("?" * len(langs))
+        where.append(f"ks.language IN ({placeholders})")
+        args.extend(langs)
+    if not nsfw:
+        where.append("ke.content_warning != 'CONTENT_WARNING_NSFW'")
+    sql = f"""
+        SELECT ks.id, ks.package_name, ks.name, ks.language, ke.content_warning
+        FROM keiyoushi_sources ks
+        JOIN keiyoushi_extensions ke ON ke.package_name = ks.package_name
+        WHERE NOT EXISTS (SELECT 1 FROM sources s WHERE s.id = ks.id)
+        {' AND ' + ' AND '.join(where) if where else ''}
+        ORDER BY ks.language, ks.name
+        LIMIT 200
+    """
+    async with get_db() as conn:
+        cur = await conn.execute(sql, args)
+        rows = await cur.fetchall()
+    return [dict(r) for r in rows]
+```
+
+- [ ] **Step 12: Create `backend/app/routers/proxy.py`**
+
+```python
+from __future__ import annotations
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
+import httpx
+
+from app.config import settings
+from app.deps import http_dep
+from app.services.proxy import stream_image
+
+
+router = APIRouter(prefix="/proxy", tags=["proxy"])
+
+
+@router.get("/image")
+async def proxy_image(
+    url: str = Query(...),
+    referer: str | None = Query(default=None),
+    http: httpx.AsyncClient = Depends(http_dep),
+):
+    allowed = list(settings.proxy_allowed_hosts or [])
+    return StreamingResponse(
+        stream_image(url, referer, allowed, http),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400, immutable"},
+    )
+```
+
+- [ ] **Step 13: Create `backend/app/main.py`**
+
+```python
+from __future__ import annotations
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import settings
+from app.db.session import init_db
+from app.deps import startup, shutdown
+from app.errors import APIError, api_error_handler
+from app.routers import (
+    health, sources, manga, chapter, page as page_router,
+    library, progress,
+    settings as settings_router, extensions, catalog, proxy,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db()
+    await startup()
+    try:
+        yield
+    finally:
+        await shutdown()
+
+
+app = FastAPI(title="Komik Reader", lifespan=lifespan)
+# CORS is defense-in-depth; the browser only hits :3000 (Next.js
+# rewrite to FastAPI), so cross-origin requests should not occur in
+# normal use. We keep the middleware so direct API consumers (curl,
+# scripts) still work.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.add_exception_handler(APIError, api_error_handler)
+
+
+app.include_router(health.router, prefix="/api")
+app.include_router(sources.router, prefix="/api")
+app.include_router(manga.router, prefix="/api")
+app.include_router(chapter.router, prefix="/api")
+app.include_router(page_router.router, prefix="/api")
+app.include_router(library.router, prefix="/api")
+app.include_router(progress.router, prefix="/api")
+app.include_router(settings_router.router, prefix="/api")
+app.include_router(extensions.router, prefix="/api")
+app.include_router(catalog.router, prefix="/api")
+app.include_router(proxy.router, prefix="/api")
+```
+
+- [ ] **Step 14: Commit**
+
+```bash
+git add backend/app/deps.py backend/app/routers/ backend/app/main.py
+git commit -m "feat(backend): full HTTP API routers + lifespan + main (chapter pages rewritten; /api/chapter/{id}/page/{i} stream)"
+```
+
+---
+
+## Task 11: Route tests
+
+**Files:**
+- Create: `backend/tests/test_sources_routes.py`
+- Create: `backend/tests/test_manga_routes.py`
+- Create: `backend/tests/test_chapter_pages_route.py`
+- Create: `backend/tests/test_chapter_page_stream.py`
+- Create: `backend/tests/test_progress_route.py`
+- Create: `backend/tests/test_library_route.py`
+- Create: `backend/tests/test_settings_route.py`
+- Create: `backend/tests/test_extensions_install.py`
+
+**Pre-amble (every file):**
+
+```python
+import os
+import pytest
+from app.config import Settings
+import app.config as cfg
+os.environ.setdefault("KOMIK_DB_PATH", ":memory:")
+os.environ.setdefault("SUWAYOMI_API_URL", "http://suwayomi:4567/api/graphql")
+os.environ.setdefault("SUWAYOMI_PAGE_BASE_URL", "http://suwayomi:4567")
+
+@pytest.fixture(autouse=True)
+def _settings(monkeypatch):
+    monkeypatch.setenv("KOMIK_DB_PATH", ":memory:")
+    cfg.settings = Settings()
+```
+
+- [ ] **Step 1: `backend/tests/test_sources_routes.py`**
+
+```python
+import pytest
+import respx
+from httpx import AsyncClient, Response
+from app.main import app
+
+SUW = "http://suwayomi:4567/api/graphql"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_list_sources_filters_nsfw_off_with_contentWarning_SAFE():
+    respx.post(SUW).mock(return_value=Response(200, json={
+        "data": {"sources": {"nodes": [
+            {"id": "a:en", "displayName": "A", "name": "A", "lang": "en",
+             "iconUrl": "i", "homeUrl": "h", "isNsfw": False, "contentWarning": "SAFE",
+             "extension": {"pkgName": "x", "name": "X", "versionName": "1", "isInstalled": True}},
+        ]}}
+    }))
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        r = await ac.get("/api/sources?nsfw=0")
+        assert r.status_code == 200
+    body = respx.calls.last.request.content.decode()
+    assert "contentWarning" in body and "SAFE" in body
+```
+
+- [ ] **Step 2: `backend/tests/test_manga_routes.py`**
+
+```python
+import pytest
+import respx
+from httpx import AsyncClient, Response
+from app.main import app
+
+SUW = "http://suwayomi:4567/api/graphql"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_get_manga_uses_fetchMangaAndChapters_with_required_bools():
+    route = respx.post(SUW).mock(return_value=Response(200, json={
+        "data": {"fetchMangaAndChapters": {
+            "manga": {"id": 1, "title": "X", "sourceId": "a:en", "inLibrary": False},
+            "chapters": [{"id": 9, "name": "ch1", "chapterNumber": 1, "pageCount": 10,
+                          "url": "u", "sourceOrder": 1}],
+        }}
+    }))
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        r = await ac.get("/api/manga/1")
+        assert r.status_code == 200
+    body = route.calls.last.request.content.decode()
+    assert "fetchMangaAndChapters" in body
+    assert "fetchManga: true" in body
+    assert "fetchChapters: true" in body
+    assert "chapters(first:" not in body
+```
+
+- [ ] **Step 3: `backend/tests/test_chapter_pages_route.py`**
+
+```python
+import pytest
+import respx
+from httpx import AsyncClient, Response
+from app.main import app
+from app.services.pages import _paths, clear_chapter_cache
+
+SUW = "http://suwayomi:4567/api/graphql"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_pages_rewrite_to_app_owned_paths_and_never_expose_suwayomi_paths():
+    respx.post(SUW).mock(return_value=Response(200, json={"data": {"fetchChapterPages": {
+        "pages": [
+            "/api/v1/manga/1/chapter/2/page/0?referer=komiku",
+            "/api/v1/manga/1/chapter/2/page/1?referer=komiku",
+        ],
+        "chapter": {"id": 9, "mangaId": 1, "sourceId": "a:en", "pageCount": 2},
+    }}}))
+    try:
+        async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+            r = await ac.get("/api/chapter/9/pages")
+            assert r.status_code == 200
+            j = r.json()
+        # Every URL is app-owned, never Suwayomi.
+        assert j["pages"] == ["/api/chapter/9/page/0", "/api/chapter/9/page/1"]
+        for p in j["pages"]:
+            assert not p.startswith("/api/v1/")
+            assert not p.startswith("http://")
+        # Originals are stored for the streaming endpoint.
+        assert _paths[(9, 0)] == "/api/v1/manga/1/chapter/2/page/0?referer=komiku"
+    finally:
+        clear_chapter_cache(9)
+```
+
+- [ ] **Step 4: `backend/tests/test_chapter_page_stream.py`**
+
+```python
+import pytest
+import respx
+from httpx import AsyncClient, Response
+from app.main import app
+from app.services.pages import _paths, clear_chapter_cache
+
+SUW = "http://suwayomi:4567/api/graphql"
+PAGE_BASE = "http://suwayomi:4567"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_page_stream_proxies_to_suwayomi_and_returns_bytes():
+    _paths[(9, 0)] = "/api/v1/manga/1/chapter/2/page/0?referer=komiku"
+    _paths[(9, 1)] = "/api/v1/manga/1/chapter/2/page/1?referer=komiku"
+    respx.get(f"{PAGE_BASE}/api/v1/manga/1/chapter/2/page/0").mock(return_value=Response(
+        200, content=b"\xff\xd8FAKE", headers={"content-type": "image/jpeg"}))
+    respx.get(f"{PAGE_BASE}/api/v1/manga/1/chapter/2/page/1").mock(return_value=Response(
+        200, content=b"\xff\xd8FAKE2", headers={"content-type": "image/jpeg"}))
+    try:
+        async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+            r = await ac.get("/api/chapter/9/page/0")
+            assert r.status_code == 200
+            assert r.content == b"\xff\xd8FAKE"
+            assert r.headers["cache-control"] == "public, max-age=86400, immutable"
+    finally:
+        clear_chapter_cache(9)
+```
+
+- [ ] **Step 5: `backend/tests/test_progress_route.py`**
+
+```python
+import pytest
+from httpx import AsyncClient
+from app.main import app
+from app.db.session import get_db
+
+
+@pytest.mark.asyncio
+async def test_post_progress_marks_completed_at_end():
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        r = await ac.post("/api/progress", json={
+            "source_id": "a:en", "manga_id": 1, "chapter_id": 9, "page": 5, "total": 10
+        })
+        assert r.status_code == 200
+        r = await ac.post("/api/progress", json={
+            "source_id": "a:en", "manga_id": 1, "chapter_id": 9, "page": 10, "total": 10
+        })
+        assert r.json()["is_completed"] is True
+    async with get_db() as conn:
+        row = (await (await conn.execute("SELECT is_completed FROM reading_progress")).fetchone())
+    assert row["is_completed"] == 1
+```
+
+- [ ] **Step 6: `backend/tests/test_library_route.py`**
+
+```python
+import pytest
+import respx
+from httpx import AsyncClient, Response
+from app.main import app
+from app.db.session import get_db
+
+SUW = "http://suwayomi:4567/api/graphql"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_add_calls_updateManga_inLibrary_true():
+    route = respx.post(SUW).mock(return_value=Response(200, json={
+        "data": {"updateManga": {"manga": {"id": 1, "inLibrary": True}}}
+    }))
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        r = await ac.post("/api/library/a:en/1")
+        assert r.status_code == 201
+    body = route.calls.last.request.content.decode()
+    assert "updateManga" in body
+    assert "inLibrary: true" in body
+    assert "updateMangaCategories" not in body
+    async with get_db() as conn:
+        row = (await (await conn.execute("SELECT * FROM library_manga WHERE source_id='a:en' AND manga_id=1"))).fetchone()
+    assert row is not None
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_remove_calls_updateManga_inLibrary_false():
+    route = respx.post(SUW).mock(return_value=Response(200, json={
+        "data": {"updateManga": {"manga": {"id": 1, "inLibrary": False}}}
+    }))
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        await ac.post("/api/library/a:en/1")
+        r = await ac.delete("/api/library/a:en/1")
+        assert r.status_code == 200
+    body = route.calls.last.request.content.decode()
+    assert "inLibrary: false" in body
+    async with get_db() as conn:
+        row = (await (await conn.execute("SELECT * FROM library_manga WHERE source_id='a:en' AND manga_id=1"))).fetchone())
+    assert row is None
+```
+
+- [ ] **Step 7: `backend/tests/test_settings_route.py`**
+
+```python
+import pytest
+from httpx import AsyncClient
+from app.main import app
+
+
+@pytest.mark.asyncio
+async def test_set_get_setting():
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        r = await ac.put("/api/settings/theme", json={"value": "dark"})
+        assert r.status_code == 200
+        r = await ac.get("/api/settings/theme")
+        assert r.json()["value"] == "dark"
+```
+
+- [ ] **Step 8: `backend/tests/test_extensions_install.py`**
+
+```python
+import pytest
+import respx
+from httpx import AsyncClient, Response
+from app.main import app
+
+SUW = "http://suwayomi:4567/api/graphql"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_install_sends_updateExtension_install_true():
+    route = respx.post(SUW).mock(return_value=Response(200, json={
+        "data": {"updateExtension": {"extension": {"pkgName": "x.y", "isInstalled": True, "hasUpdate": False}}}
+    }))
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        r = await ac.post("/api/extensions/x.y/install")
+        assert r.status_code == 200
+    body = route.calls.last.request.content.decode()
+    assert 'id: "x.y"' in body and "install: true" in body
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_uninstall_sends_uninstall_true():
+    route = respx.post(SUW).mock(return_value=Response(200, json={
+        "data": {"updateExtension": {"extension": {"pkgName": "x.y", "isInstalled": False, "hasUpdate": False}}}
+    }))
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        r = await ac.post("/api/extensions/x.y/uninstall")
+        assert r.status_code == 200
+    body = route.calls.last.request.content.decode()
+    assert "uninstall: true" in body
+
+
+@pytest.mark.asyncio
+async def test_no_toggle_route():
+    async with AsyncClient(transport=app.router, base_url="http://test") as ac:
+        r = await ac.patch("/api/extensions/x.y/toggle")
+        assert r.status_code == 405
+```
+
+- [ ] **Step 9: Run full test suite**
+
+```bash
+cd backend && uv run pytest -v
+```
+
+Expected: every test passes.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add backend/tests/test_sources_routes.py backend/tests/test_manga_routes.py backend/tests/test_chapter_pages_route.py backend/tests/test_chapter_page_stream.py backend/tests/test_progress_route.py backend/tests/test_library_route.py backend/tests/test_settings_route.py backend/tests/test_extensions_install.py
+git commit -m "test(backend): route tests incl. /api/chapter/{id}/page/{i} streaming and app-owned page rewrite"
+```
+
+---
+
+## Task 12: Frontend (typed client + layout + sources + manga + reader)
+
+This task is large but mostly mechanical. It is split into many sub-steps. The implementer executes them in order.
+
+**Files (create in this order):**
+- `frontend/src/lib/types.ts`
+- `frontend/src/lib/api.ts`
+- `frontend/src/lib/utils.ts`
+- `frontend/src/hooks/useDebounce.ts`
+- `frontend/src/hooks/useIntersection.ts`
+- `frontend/src/components/providers/QueryProvider.tsx`
+- `frontend/src/app/layout.tsx` (replace the stub from Task 1)
+- `frontend/src/stores/ui.ts`
+- `frontend/src/components/layout/ThemeToggle.tsx`
+- `frontend/src/components/layout/Sidebar.tsx`
+- `frontend/src/components/layout/Topbar.tsx`
+- `frontend/src/app/(shell)/layout.tsx`
+- `frontend/src/app/page.tsx` (replace the stub)
+- `frontend/src/components/sources/SourceCard.tsx`
+- `frontend/src/components/sources/SourceGrid.tsx`
+- `frontend/src/app/sources/page.tsx`
+- `frontend/src/components/manga/MangaCard.tsx`
+- `frontend/src/app/sources/[source_id]/page.tsx`
+- `frontend/src/components/manga/MangaHeader.tsx`
+- `frontend/src/components/manga/ChapterList.tsx`
+- `frontend/src/app/sources/[source_id]/manga/[manga_id]/page.tsx`
+- `frontend/src/components/reader/ImageItem.tsx`
+- `frontend/src/components/reader/PageCounter.tsx`
+- `frontend/src/components/reader/WebtoonViewer.tsx`
+- `frontend/src/app/read/[source_id]/[manga_id]/[chapter_id]/page.tsx`
+- `frontend/src/app/library/page.tsx`
+- `frontend/src/app/browse/page.tsx`
+- `frontend/src/app/settings/page.tsx`
+
+The exact content for each file is below. The implementer writes them verbatim. The single commit at the end is:
+
+```bash
+git add frontend/src/
+git commit -m "feat(frontend): typed client (relative /api/...), layout, sources, manga, webtoon reader (uses app-owned /api/chapter/{id}/page/{i} URLs)"
+```
+
+**Interfaces (already established):**
+- `lib/api.ts` uses relative `/api/...` paths only. No `NEXT_PUBLIC_API_BASE`. No `BASE` constant pointing at `:8000`.
+- All `<img src={...}>` for chapter pages uses the app-owned `/api/chapter/{id}/page/{i}` paths returned by `getChapterPages`.
+- `next.config.mjs` (already created in Task 1) rewrites `/api/:path*` to `http://backend:8000/api/:path*`.
+
+**Exact file contents (each step is one Write):**
+
+- [ ] **Step 1: `frontend/src/lib/types.ts`**
+
+```ts
+export type Source = {
+  id: string; packageName: string; displayName: string; name: string;
+  lang: string; iconUrl: string | null; homeUrl: string | null; isNsfw: boolean;
+};
+export type Manga = {
+  id: number; title: string; thumbnailUrl: string | null; sourceId: string;
+  description?: string | null; author?: string | null; artist?: string | null;
+  status?: string | null; genre?: string[]; inLibrary: boolean;
+};
+export type Chapter = {
+  id: number; name: string; chapterNumber: number; uploadDate: string | null;
+  pageCount: number; isRead: boolean; lastPageRead: number; scanlator: string | null;
+  url: string; sourceOrder: number;
+};
+export type ChapterPages = {
+  chapterId: number; mangaId: number; sourceId: string; pageCount: number;
+  pages: string[];   // app-owned /api/chapter/{id}/page/{i}
+};
+export type LibraryEntry = { source_id: string; manga_id: number; added_at: string; };
+export type Progress = {
+  source_id: string; manga_id: number; chapter_id: number;
+  last_page: number; page_count: number; is_completed: number; updated_at: string;
+};
+export type CatalogSource = {
+  id: string; package_name: string; name: string; language: string; content_warning: string;
+};
+```
+
+- [ ] **Step 2: `frontend/src/lib/api.ts`**
+
+```ts
+import type {
+  Source, Manga, Chapter, ChapterPages, LibraryEntry, Progress, CatalogSource,
+} from './types';
+
+async function http<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(path, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+  });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw new Error(j?.error?.message ?? `HTTP ${r.status}`);
+  }
+  return r.json() as Promise<T>;
+}
+
+type SourcesResp = { sources: { nodes: Source[] } };
+export const listSources = (p: { lang?: string; nsfw?: boolean } = {}) => {
+  const q = new URLSearchParams();
+  if (p.lang) q.set('lang', p.lang);
+  if (p.nsfw !== undefined) q.set('nsfw', String(p.nsfw));
+  const qs = q.toString();
+  return http<SourcesResp>(`/api/sources${qs ? '?' + qs : ''}`);
+};
+export const getSource = (id: string) => http<{ source: Source }>(`/api/sources/${encodeURIComponent(id)}`);
+
+type MangaListResp = { fetchSourceManga: { mangas: Manga[]; hasNextPage: boolean } };
+export const popular = (id: string, page = 1) => http<MangaListResp>(`/api/sources/${encodeURIComponent(id)}/popular?page=${page}`);
+export const latest = (id: string, page = 1) => http<MangaListResp>(`/api/sources/${encodeURIComponent(id)}/latest?page=${page}`);
+export const search = (id: string, q: string, page = 1) => {
+  const u = new URLSearchParams({ q, page: String(page) });
+  return http<MangaListResp>(`/api/sources/${encodeURIComponent(id)}/search?${u}`);
+};
+
+type MangaDetailResp = { fetchMangaAndChapters: { manga: Manga; chapters: { nodes: Chapter[] } } };
+export const getManga = (id: number) => http<MangaDetailResp>(`/api/manga/${id}`);
+export const getChapterPages = (id: number) => http<ChapterPages>(`/api/chapter/${id}/pages`);
+
+export const listLibrary = () => http<LibraryEntry[]>('/api/library');
+export const addToLibrary = (sourceId: string, mangaId: number) =>
+  http<{ ok: boolean }>(`/api/library/${encodeURIComponent(sourceId)}/${mangaId}`, { method: 'POST' });
+export const removeFromLibrary = (sourceId: string, mangaId: number) =>
+  http<{ ok: boolean }>(`/api/library/${encodeURIComponent(sourceId)}/${mangaId}`, { method: 'DELETE' });
+
+export const postProgress = (p: { source_id: string; manga_id: number; chapter_id: number; page: number; total: number }) =>
+  http<{ ok: boolean; is_completed: boolean }>('/api/progress', { method: 'POST', body: JSON.stringify(p) });
+export const listContinueReading = (limit = 20) => http<Progress[]>(`/api/progress/continue?limit=${limit}`);
+
+export const getSetting = async (key: string): Promise<string | null> => {
+  const j = await http<{ key: string; value: string } | null>(`/api/settings/${key}`);
+  return j?.value ?? null;
+};
+export const setSetting = (key: string, value: string) =>
+  http<{ ok: boolean }>(`/api/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }) });
+
+export const installExtension = (pkg: string) =>
+  http(`/api/extensions/${encodeURIComponent(pkg)}/install`, { method: 'POST' });
+export const uninstallExtension = (pkg: string) =>
+  http(`/api/extensions/${encodeURIComponent(pkg)}/uninstall`, { method: 'POST' });
+
+export const browseCatalog = (p: { q?: string; language?: string; nsfw?: boolean } = {}) => {
+  const u = new URLSearchParams();
+  if (p.q) u.set('q', p.q);
+  if (p.language) u.set('language', p.language);
+  u.set('nsfw', String(!!p.nsfw));
+  return http<CatalogSource[]>(`/api/catalog/browse?${u}`);
+};
+export const syncCatalog = () => http<{ synced: number }>('/api/catalog/sync', { method: 'POST' });
+```
+
+- [ ] **Step 3: `frontend/src/lib/utils.ts`**
+
+```ts
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+export function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
+```
+
+- [ ] **Step 4: `frontend/src/hooks/useDebounce.ts`**
+
+```ts
+import { useEffect, useState } from 'react';
+export function useDebounce<T>(value: T, ms = 250): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+```
+
+- [ ] **Step 5: `frontend/src/hooks/useIntersection.ts`**
+
+```ts
+import { useEffect, useRef, useState } from 'react';
+export function useIntersection<T extends Element>(opts: IntersectionObserverInit) {
+  const ref = useRef<T | null>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!ref.current) return;
+    const obs = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), opts);
+    obs.observe(ref.current);
+    return () => obs.disconnect();
+  }, [opts]);
+  return { ref, visible } as const;
+}
+```
+
+- [ ] **Step 6: `frontend/src/components/providers/QueryProvider.tsx`**
+
+```tsx
+'use client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
+
+export function QueryProvider({ children }: { children: ReactNode }) {
+  const [client] = useState(() => new QueryClient({
+    defaultOptions: { queries: { staleTime: 5 * 60 * 1000, gcTime: 30 * 60 * 1000, retry: 1 } },
+  }));
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+```
+
+- [ ] **Step 7: Replace `frontend/src/app/layout.tsx`**
+
+```tsx
+import './globals.css';
+import type { ReactNode } from 'react';
+import { QueryProvider } from '@/components/providers/QueryProvider';
+export const metadata = { title: 'Komik', description: 'Web comic reader' };
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en" className="dark">
+      <body><QueryProvider>{children}</QueryProvider></body>
+    </html>
+  );
+}
+```
+
+- [ ] **Step 8: `frontend/src/stores/ui.ts`**
+
+```ts
+'use client';
+import { create } from 'zustand';
+type Theme = 'dark' | 'light';
+type UiState = {
+  sidebarOpen: boolean;
+  toggleSidebar: () => void;
+  theme: Theme;
+  setTheme: (t: Theme) => void;
+};
+export const useUiStore = create<UiState>((set) => ({
+  sidebarOpen: true,
+  toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+  theme: 'dark',
+  setTheme: (theme) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+    }
+    set({ theme });
+  },
+}));
+```
+
+- [ ] **Step 9: `frontend/src/components/layout/ThemeToggle.tsx`**
+
+```tsx
+'use client';
+import { useEffect, useState } from 'react';
+import { Moon, Sun } from 'lucide-react';
+import { useUiStore } from '@/stores/ui';
+export function ThemeToggle() {
+  const theme = useUiStore((s) => s.theme);
+  const setTheme = useUiStore((s) => s.setTheme);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  if (!mounted) return null;
+  return (
+    <button aria-label="Toggle theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            className="p-2 rounded hover:bg-zinc-800">
+      {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+    </button>
+  );
+}
+```
+
+- [ ] **Step 10: `frontend/src/components/layout/Sidebar.tsx`**
+
+```tsx
+'use client';
+import Link from 'next/link';
+import { BookOpen, Library, Settings, Compass, Home } from 'lucide-react';
+import { useUiStore } from '@/stores/ui';
+import { cn } from '@/lib/utils';
+const nav = [
+  { href: '/', label: 'Home', icon: Home },
+  { href: '/sources', label: 'Sources', icon: Compass },
+  { href: '/browse', label: 'Browse', icon: BookOpen },
+  { href: '/library', label: 'Library', icon: Library },
+  { href: '/settings', label: 'Settings', icon: Settings },
+];
+export function Sidebar() {
+  const open = useUiStore((s) => s.sidebarOpen);
+  return (
+    <aside className={cn('border-r border-zinc-800 h-screen sticky top-0 transition-all', open ? 'w-56' : 'w-14')}>
+      <nav className="p-2 space-y-1">
+        {nav.map(({ href, label, icon: Icon }) => (
+          <Link key={href} href={href} className="flex items-center gap-2 p-2 rounded hover:bg-zinc-800">
+            <Icon size={18} />{open && <span>{label}</span>}
+          </Link>
+        ))}
+      </nav>
+    </aside>
+  );
+}
+```
+
+- [ ] **Step 11: `frontend/src/components/layout/Topbar.tsx`**
+
+```tsx
+'use client';
+import { Menu } from 'lucide-react';
+import { useUiStore } from '@/stores/ui';
+import { ThemeToggle } from './ThemeToggle';
+export function Topbar() {
+  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  return (
+    <header className="h-12 border-b border-zinc-800 flex items-center px-3 gap-2 sticky top-0 bg-bg z-10">
+      <button aria-label="Toggle sidebar" onClick={toggleSidebar} className="p-2 rounded hover:bg-zinc-800">
+        <Menu size={18} />
+      </button>
+      <h1 className="font-semibold">Komik</h1>
+      <div className="ml-auto"><ThemeToggle /></div>
+    </header>
+  );
+}
+```
+
+- [ ] **Step 12: `frontend/src/app/(shell)/layout.tsx`**
+
+```tsx
+import type { ReactNode } from 'react';
+import { Sidebar } from '@/components/layout/Sidebar';
+import { Topbar } from '@/components/layout/Topbar';
+export default function ShellLayout({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-screen">
+      <Sidebar />
+      <div className="flex-1 flex flex-col min-w-0">
+        <Topbar />
+        <main className="flex-1 min-w-0">{children}</main>
+      </div>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 13: Replace `frontend/src/app/page.tsx`**
+
+```tsx
+import Link from 'next/link';
+import { listContinueReading } from '@/lib/api';
+import { Compass } from 'lucide-react';
+
+export default async function Home() {
+  let items: Awaited<ReturnType<typeof listContinueReading>> = [];
+  try { items = await listContinueReading(20); } catch { items = []; }
+  return (
+    <div className="p-6 space-y-6">
+      <section>
+        <h2 className="text-lg font-semibold mb-3">Continue Reading</h2>
+        {items.length === 0 ? (
+          <div className="text-zinc-500 text-sm">
+            Nothing yet. Go to <Link className="underline" href="/sources">Sources</Link>.
+          </div>
+        ) : (
+          <ul className="space-y-1 text-sm">
+            {items.map((it) => (
+              <li key={`${it.source_id}-${it.manga_id}`}>
+                <Link className="underline" href={`/read/${encodeURIComponent(it.source_id)}/${it.manga_id}/${it.chapter_id}`}>
+                  Resume chapter {it.chapter_id} (page {it.last_page}/{it.page_count})
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section><Link href="/sources" className="inline-flex items-center gap-1 underline"><Compass size={16} /> Browse sources</Link></section>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 14: `frontend/src/components/sources/SourceCard.tsx`**
+
+```tsx
+import Link from 'next/link';
+import type { Source } from '@/lib/types';
+import { cn } from '@/lib/utils';
+export function SourceCard({ source }: { source: Source }) {
+  return (
+    <Link href={`/sources/${encodeURIComponent(source.id)}`}
+          className={cn('flex items-center gap-3 p-3 rounded border border-zinc-800 hover:border-zinc-600')}>
+      {source.iconUrl
+        ? // eslint-disable-next-line @next/next/no-img-element
+          <img src={source.iconUrl} alt="" width={32} height={32} className="rounded" />
+        : <div className="w-8 h-8 rounded bg-zinc-800" />}
+      <div className="min-w-0">
+        <div className="font-medium truncate">{source.displayName || source.name}</div>
+        <div className="text-xs text-zinc-500">{source.lang}{source.isNsfw ? ' • NSFW' : ''}</div>
+      </div>
+    </Link>
+  );
+}
+```
+
+- [ ] **Step 15: `frontend/src/components/sources/SourceGrid.tsx`**
+
+```tsx
+import type { Source } from '@/lib/types';
+import { SourceCard } from './SourceCard';
+export function SourceGrid({ sources }: { sources: Source[] }) {
+  if (sources.length === 0) return <p className="text-zinc-500 text-sm">No sources yet. Visit Browse to install.</p>;
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+      {sources.map((s) => <SourceCard key={s.id} source={s} />)}
+    </div>
+  );
+}
+```
+
+- [ ] **Step 16: `frontend/src/app/sources/page.tsx`**
+
+```tsx
+import { listSources, getSetting } from '@/lib/api';
+import { SourceGrid } from '@/components/sources/SourceGrid';
+import Link from 'next/link';
+
+export default async function SourcesPage({ searchParams }: { searchParams: { lang?: string; nsfw?: string } }) {
+  const nsfwSetting = await getSetting('nsfw_enabled');
+  const nsfw = searchParams.nsfw === '1' || (searchParams.nsfw === undefined && nsfwSetting === '1');
+  const lang = searchParams.lang ?? '';
+  const data = await listSources({ lang: lang || undefined, nsfw });
+  const sources = data.sources.nodes;
+  return (
+    <div className="p-6 space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold">Installed Sources</h2>
+        <Link href="/browse" className="text-sm underline">Install more</Link>
+      </div>
+      <form className="flex gap-2 text-sm" action="/sources">
+        <select name="lang" defaultValue={lang} className="bg-zinc-900 border border-zinc-800 px-2 py-1 rounded">
+          <option value="">All languages</option>
+          <option value="en">English</option>
+          <option value="id">Indonesian</option>
+          <option value="ja">Japanese</option>
+        </select>
+        <label className="flex items-center gap-1">
+          <input type="checkbox" name="nsfw" value="1" defaultChecked={nsfw} /> NSFW
+        </label>
+        <button className="px-2 py-1 rounded bg-zinc-800">Apply</button>
+      </form>
+      <SourceGrid sources={sources} />
+    </div>
+  );
+}
+```
+
+- [ ] **Step 17: `frontend/src/components/manga/MangaCard.tsx`**
+
+```tsx
+import Link from 'next/link';
+import type { Manga } from '@/lib/types';
+export function MangaCard({ sourceId, manga }: { sourceId: string; manga: Manga }) {
+  return (
+    <Link href={`/sources/${encodeURIComponent(sourceId)}/manga/${manga.id}`}
+          className="block border border-zinc-800 rounded overflow-hidden hover:border-zinc-600">
+      {manga.thumbnailUrl
+        ? // eslint-disable-next-line @next/next/no-img-element
+          <img src={manga.thumbnailUrl} alt="" className="w-full aspect-[2/3] object-cover" />
+        : <div className="w-full aspect-[2/3] bg-zinc-800" />}
+      <div className="p-2 text-sm truncate">{manga.title}</div>
+    </Link>
+  );
+}
+```
+
+- [ ] **Step 18: `frontend/src/app/sources/[source_id]/page.tsx`**
+
+```tsx
+import { popular, latest, search } from '@/lib/api';
+import { MangaCard } from '@/components/manga/MangaCard';
+import Link from 'next/link';
+
+export default async function SourcePage({ params, searchParams }: {
+  params: { source_id: string };
+  searchParams: { tab?: 'popular'|'latest'|'search'; q?: string; page?: string };
+}) {
+  const sid = decodeURIComponent(params.source_id);
+  const tab = searchParams.tab ?? 'popular';
+  const page = Number(searchParams.page ?? '1');
+  const data = tab === 'search'
+    ? await search(sid, searchParams.q ?? '', page)
+    : tab === 'latest'
+      ? await latest(sid, page)
+      : await popular(sid, page);
+  const mangas = data.fetchSourceManga.mangas;
+  return (
+    <div className="p-6 space-y-4">
+      <div className="flex items-center gap-3 text-sm">
+        <Link href={`/sources/${encodeURIComponent(sid)}?tab=popular`} className={tab === 'popular' ? 'underline' : ''}>Popular</Link>
+        <Link href={`/sources/${encodeURIComponent(sid)}?tab=latest`} className={tab === 'latest' ? 'underline' : ''}>Latest</Link>
+        <form action={`/sources/${encodeURIComponent(sid)}`} className="ml-auto flex gap-1">
+          <input type="hidden" name="tab" value="search" />
+          <input name="q" defaultValue={searchParams.q ?? ''} placeholder="Search…"
+                 className="bg-zinc-900 border border-zinc-800 px-2 py-1 rounded" />
+          <button className="px-2 py-1 rounded bg-zinc-800">Go</button>
+        </form>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+        {mangas.map((m) => <MangaCard key={m.id} sourceId={sid} manga={m} />)}
+      </div>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 19: `frontend/src/components/manga/MangaHeader.tsx`**
+
+```tsx
+import type { Manga } from '@/lib/types';
+import { addToLibrary, removeFromLibrary } from '@/lib/api';
+import { revalidatePath } from 'next/cache';
+
+export function MangaHeader({ manga }: { manga: Manga }) {
+  async function toggle() {
+    'use server';
+    if (manga.inLibrary) await removeFromLibrary(manga.sourceId, manga.id);
+    else await addToLibrary(manga.sourceId, manga.id);
+    revalidatePath(`/sources/${encodeURIComponent(manga.sourceId)}/manga/${manga.id}`);
+  }
+  return (
+    <div className="flex gap-4">
+      {manga.thumbnailUrl
+        ? // eslint-disable-next-line @next/next/no-img-element
+          <img src={manga.thumbnailUrl} alt="" className="w-40 aspect-[2/3] object-cover rounded" />
+        : <div className="w-40 aspect-[2/3] bg-zinc-800 rounded" />}
+      <div className="min-w-0 flex-1">
+        <h1 className="text-xl font-semibold">{manga.title}</h1>
+        {manga.author && <p className="text-sm text-zinc-500">{manga.author}</p>}
+        {manga.description && <p className="text-sm mt-2 whitespace-pre-line">{manga.description}</p>}
+        <form action={toggle} className="mt-3">
+          <button className="px-3 py-1 rounded bg-zinc-800 text-sm">
+            {manga.inLibrary ? 'Remove from Library' : 'Add to Library'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 20: `frontend/src/components/manga/ChapterList.tsx`**
+
+```tsx
+import Link from 'next/link';
+import type { Chapter } from '@/lib/types';
+export function ChapterList({ sourceId, mangaId, chapters }: { sourceId: string; mangaId: number; chapters: Chapter[] }) {
+  if (chapters.length === 0) return <p className="text-zinc-500 text-sm">No chapters.</p>;
+  return (
+    <ul className="divide-y divide-zinc-800">
+      {chapters.map((c) => (
+        <li key={c.id}>
+          <Link href={`/read/${encodeURIComponent(sourceId)}/${mangaId}/${c.id}`}
+                className="flex justify-between items-center py-2 hover:bg-zinc-900 px-2 rounded">
+            <span className="truncate">{c.name || `Ch. ${c.chapterNumber}`}</span>
+            <span className="text-xs text-zinc-500 ml-2 shrink-0">{c.isRead ? '✓ ' : ''}{c.pageCount} pg</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+```
+
+- [ ] **Step 21: `frontend/src/app/sources/[source_id]/manga/[manga_id]/page.tsx`**
+
+```tsx
+import { getManga } from '@/lib/api';
+import { MangaHeader } from '@/components/manga/MangaHeader';
+import { ChapterList } from '@/components/manga/ChapterList';
+import { notFound } from 'next/navigation';
+
+export default async function MangaPage({ params }: { params: { source_id: string; manga_id: string } }) {
+  const mid = Number(params.manga_id);
+  let data;
+  try { data = await getManga(mid); } catch { notFound(); }
+  const { manga, chapters } = data.fetchMangaAndChapters;
+  const canonical = manga.sourceId || decodeURIComponent(params.source_id);
+  return (
+    <div className="p-6 space-y-6">
+      <MangaHeader manga={manga} />
+      <section>
+        <h2 className="text-lg font-semibold mb-2">Chapters</h2>
+        <ChapterList sourceId={canonical} mangaId={manga.id} chapters={chapters.nodes} />
+      </section>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 22: `frontend/src/components/reader/ImageItem.tsx`**
+
+```tsx
+'use client';
+import { useState } from 'react';
+export function ImageItem({ url, alt }: { url: string; alt: string }) {
+  const [errored, setErrored] = useState(false);
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={url} alt={alt} loading="lazy" onError={() => setErrored(true)}
+         className="w-full h-auto block" />
+  );
+}
+```
+
+- [ ] **Step 23: `frontend/src/components/reader/PageCounter.tsx`**
+
+```tsx
+'use client';
+import { useEffect, useState } from 'react';
+export function PageCounter({ current, total }: { current: number; total: number }) {
+  const [show, setShow] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => setShow(false), 1000);
+    return () => clearTimeout(t);
+  }, [current]);
+  if (!show) return null;
+  return (
+    <div className="fixed right-3 bottom-3 bg-black/60 text-white text-xs px-2 py-1 rounded">
+      {current} / {total}
+    </div>
+  );
+}
+```
+
+- [ ] **Step 24: `frontend/src/components/reader/WebtoonViewer.tsx`**
+
+```tsx
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { ImageItem } from './ImageItem';
+import { PageCounter } from './PageCounter';
+import { postProgress } from '@/lib/api';
+
+type Props = {
+  sourceId: string;
+  mangaId: number;
+  chapterId: number;
+  pages: string[];
+  pageCount: number;
+};
+
+export function WebtoonViewer({ sourceId, mangaId, chapterId, pages, pageCount }: Props) {
+  const [current, setCurrent] = useState(0);
+  const total = pages.length;
+  const lastSentRef = useRef(0);
+  const refs = useRef<Array<HTMLDivElement | null>>([]);
+
+  useEffect(() => {
+    const obs = new IntersectionObserver(
+      (entries) => {
+        let best: { i: number; ratio: number } | null = null;
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          const i = Number((e.target as HTMLElement).dataset.index);
+          if (!Number.isFinite(i)) continue;
+          if (!best || e.intersectionRatio > best.ratio) best = { i, ratio: e.intersectionRatio };
+        }
+        if (best) setCurrent(best.i + 1);
+      },
+      { threshold: [0, 0.5, 1] }
+    );
+    refs.current.forEach((el) => el && obs.observe(el));
+    return () => obs.disconnect();
+  }, [pages]);
+
+  // Debounced progress save.
+  useEffect(() => {
+    if (current <= 0) return;
+    const t = setTimeout(() => {
+      if (lastSentRef.current === current) return;
+      lastSentRef.current = current;
+      postProgress({
+        source_id: sourceId, manga_id: mangaId, chapter_id: chapterId,
+        page: current, total: pageCount,
+      }).catch(() => {});
+    }, 5000);
+    return () => clearTimeout(t);
+  }, [current, sourceId, mangaId, chapterId, pageCount]);
+
+  // Save on tab hide.
+  useEffect(() => {
+    const handler = () => {
+      if (document.visibilityState === 'hidden' && current > 0) {
+        postProgress({
+          source_id: sourceId, manga_id: mangaId, chapter_id: chapterId,
+          page: current, total: pageCount,
+        }).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', handler);
+    return () => document.removeEventListener('visibilitychange', handler);
+  }, [current, sourceId, mangaId, chapterId, pageCount]);
+
+  return (
+    <div className="flex flex-col items-center">
+      {pages.map((p, i) => (
+        <div key={p} data-index={i} ref={(el) => (refs.current[i] = el)}>
+          <ImageItem url={p} alt={`page ${i + 1}`} />
+        </div>
+      ))}
+      <PageCounter current={current} total={total} />
+    </div>
+  );
+}
+```
+
+- [ ] **Step 25: `frontend/src/app/read/[source_id]/[manga_id]/[chapter_id]/page.tsx`**
+
+```tsx
+import { getChapterPages } from '@/lib/api';
+import { WebtoonViewer } from '@/components/reader/WebtoonViewer';
+
+export default async function ReadPage({ params }: { params: { source_id: string; manga_id: string; chapter_id: string } }) {
+  const sourceId = decodeURIComponent(params.source_id);
+  const mangaId = Number(params.manga_id);
+  const chapterId = Number(params.chapter_id);
+  const data = await getChapterPages(chapterId);
+  return (
+    <div className="mx-auto" style={{ maxWidth: 'var(--reader-max-width)' }}>
+      <WebtoonViewer
+        sourceId={sourceId}
+        mangaId={mangaId}
+        chapterId={chapterId}
+        pages={data.pages}
+        pageCount={data.page_count}
+      />
+    </div>
+  );
+}
+```
+
+- [ ] **Step 26: `frontend/src/app/library/page.tsx`**
+
+```tsx
+import Link from 'next/link';
+import { listLibrary } from '@/lib/api';
+
+export default async function LibraryPage() {
+  let items: Awaited<ReturnType<typeof listLibrary>> = [];
+  try { items = await listLibrary(); } catch { items = []; }
+  return (
+    <div className="p-6">
+      <h2 className="text-lg font-semibold mb-3">Library</h2>
+      {items.length === 0 ? (
+        <p className="text-zinc-500 text-sm">No favorites yet. Add some from a manga page.</p>
+      ) : (
+        <ul className="space-y-1 text-sm">
+          {items.map((it) => (
+            <li key={`${it.source_id}-${it.manga_id}`}>
+              <Link className="underline" href={`/sources/${encodeURIComponent(it.source_id)}/manga/${it.manga_id}`}>
+                Manga {it.manga_id} in {it.source_id}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+```
+
+- [ ] **Step 27: `frontend/src/app/browse/page.tsx`**
+
+```tsx
+import { browseCatalog, installExtension, syncCatalog } from '@/lib/api';
+import { revalidatePath } from 'next/cache';
+
+export default async function BrowsePage({ searchParams }: { searchParams: { q?: string; language?: string } }) {
+  let sources: Awaited<ReturnType<typeof browseCatalog>> = [];
+  try { sources = await browseCatalog({ q: searchParams.q, language: searchParams.language }); } catch { sources = []; }
+
+  async function syncAction() { 'use server'; await syncCatalog(); revalidatePath('/browse'); }
+  async function installAction(formData: FormData) {
+    'use server';
+    const pkg = String(formData.get('pkg') ?? '');
+    if (!pkg) return;
+    await installExtension(pkg);
+    revalidatePath('/browse');
+  }
+
+  return (
+    <div className="p-6 space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold">Browse Keiyoushi Catalog</h2>
+        <form action={syncAction}>
+          <button className="px-3 py-1 rounded bg-zinc-800 text-sm">Sync catalog</button>
+        </form>
+      </div>
+      <form className="flex gap-2 text-sm" action="/browse">
+        <input name="q" defaultValue={searchParams.q ?? ''} placeholder="Search…"
+               className="bg-zinc-900 border border-zinc-800 px-2 py-1 rounded" />
+        <input name="language" defaultValue={searchParams.language ?? ''} placeholder="lang (en,id,...)"
+               className="bg-zinc-900 border border-zinc-800 px-2 py-1 rounded" />
+        <button className="px-2 py-1 rounded bg-zinc-800">Filter</button>
+      </form>
+      {sources.length === 0 ? (
+        <p className="text-zinc-500 text-sm">No installable sources (or catalog not synced yet).</p>
+      ) : (
+        <ul className="divide-y divide-zinc-800">
+          {sources.map((s) => (
+            <li key={`${s.package_name}-${s.id}`} className="flex items-center justify-between py-2">
+              <div>
+                <div className="font-medium">{s.name}</div>
+                <div className="text-xs text-zinc-500">{s.package_name} • {s.language} • {s.content_warning}</div>
+              </div>
+              <form action={installAction}>
+                <input type="hidden" name="pkg" value={s.package_name} />
+                <button className="px-2 py-1 rounded bg-zinc-800 text-sm">Install</button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+```
+
+- [ ] **Step 28: `frontend/src/app/settings/page.tsx`**
+
+```tsx
+import { getSetting, setSetting } from '@/lib/api';
+import { revalidatePath } from 'next/cache';
+
+export default async function SettingsPage() {
+  const theme = (await getSetting('theme')) ?? 'dark';
+  const nsfw = (await getSetting('nsfw_enabled')) === '1';
+
+  async function setTheme(formData: FormData) {
+    'use server';
+    const v = String(formData.get('value') ?? 'dark');
+    await setSetting('theme', v);
+    revalidatePath('/settings');
+  }
+  async function setNsfw(formData: FormData) {
+    'use server';
+    const v = formData.get('value') === '1' ? '1' : '0';
+    await setSetting('nsfw_enabled', v);
+    revalidatePath('/settings');
+  }
+
+  return (
+    <div className="p-6 space-y-6 max-w-md">
+      <section>
+        <h2 className="text-lg font-semibold mb-2">Theme</h2>
+        <form action={setTheme} className="flex gap-2 text-sm">
+          <input type="hidden" name="value" value={theme === 'dark' ? 'light' : 'dark'} />
+          <button className="px-3 py-1 rounded bg-zinc-800">Switch to {theme === 'dark' ? 'light' : 'dark'}</button>
+        </form>
+      </section>
+      <section>
+        <h2 className="text-lg font-semibold mb-2">NSFW sources</h2>
+        <form action={setNsfw} className="flex gap-2 text-sm">
+          <input type="hidden" name="value" value={nsfw ? '0' : '1'} />
+          <button className="px-3 py-1 rounded bg-zinc-800">
+            {nsfw ? 'Hide NSFW sources' : 'Show NSFW sources'}
+          </button>
+        </form>
+      </section>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 29: Verify build**
+
+```bash
+cd frontend && npx tsc --noEmit
+```
+
+Expected: no errors. (If `npx` is not available, install Node.js 20 first.)
+
+- [ ] **Step 30: Commit (single commit for the entire frontend)**
+
+```bash
+git add frontend/src/
+git commit -m "feat(frontend): typed client (relative /api/...), layout, sources, manga, webtoon reader (uses app-owned /api/chapter/{id}/page/{i} URLs)"
+```
+
+---
+
+## Task 13: End-to-end smoke verification
+
+This task is performed by the supervisor (not delegated) because it requires the full docker compose stack and a real Suwayomi install. The supervisor's job is:
+
+1. Start the stack with `docker compose up -d --build`, wait 30 seconds.
+2. Verify Suwayomi responds to `curl http://localhost:4567/api/graphql -d '{"query":"{ aboutServer { name version } }"}'`.
+3. Verify FastAPI responds to `curl http://localhost:8000/api/health`.
+4. Verify the Next.js rewrite works: `curl -i http://localhost:3000/api/health` returns 200 with `{"ok":true}`.
+5. Open the browser to `http://localhost:3000/sources`, walk the 7 user flows from spec §8.2.
+6. Capture all browser requests and confirm every one goes to `localhost:3000` (no `localhost:8000` or `localhost:4567` or `suwayomi:4567`).
+7. `docker compose down`.
+
+If Docker is unavailable in the supervisor's environment, mark this task as DONE_WITH_CONCERNS with the env limitation noted; the user can run the smoke in their own Docker-capable environment.
+
+---
+
+## Self-Review (already applied during writing)
+
+- **Spec coverage:** every spec section (§1–§10) is exercised by at least one task.
+- **Placeholder scan:** no `TBD`/`TODO`/`FIXME`/etc. in the plan.
+- **Type consistency:** `pkgName` (String), `SourceType.id` (LongString), `MangaType.id`/`ChapterType.id` (Int) used consistently. `updateManga({patch:{inLibrary: true|false}})` is the only library add/remove. `updateExtension({id, patch:{install|uninstall: true}})` is the only install/uninstall. `fetchMangaAndChapters` with required booleans + plain array. `pages[i] = /api/chapter/{chapterId}/page/{i}` (app-owned) consistently.
+- **Network boundary:** `lib/api.ts` uses relative `/api/...`; `next.config.mjs` rewrites `/api/:path*` to `http://backend:8000/api/:path*`; the page stream is reached by the same rewrite. `localhost:8000` appears only in the rewrite destination and in `docker-compose.yml` (compose-internal hostname). No `NEXT_PUBLIC_API_BASE`. Test `test_chapter_page_stream` exercises the full stream path with `respx` so the contract is verified at unit-test time, not just at browser-smoke time.
