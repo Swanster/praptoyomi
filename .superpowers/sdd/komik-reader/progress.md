@@ -19,5 +19,6 @@ Task 10: complete (commit e793632; 15 routes registered, app imports cleanly)
 Task 11: complete (commit 9162644 + 51e48ed; 53/53 tests pass including 11 route tests; implementer made 6 documented deviations, all sound)
 Task 12: complete (commit 3f95040; 28 frontend files written; tsc clean; 2 trivial TS fixes to verbatim brief code)
 Task 12.1: complete (commit f6cfef4; moved 6 paths into app/(shell)/ so the shell renders; tsc clean)
+Task 13: complete (commit e1be2887; static contract verification green — 53/53 backend tests, tsc clean, no browser-visible :8000/:4567/NEXT_PUBLIC_API_BASE, next.config.mjs rewrite proxying /api/:path* confirmed at runtime; dynamic §8.2 7-flow browser walk deferred — no Docker daemon in this env; report at .superpowers/sdd/komik-reader/task-13-report.md)
 
 Backend is feature-complete and tested.
