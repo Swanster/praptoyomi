@@ -16,10 +16,13 @@ services:
     depends_on:
       - suwayomi
     environment:
+      # pydantic-settings v2 calls json.loads on complex-typed list fields
+      # when reading from env. Bare strings fail; JSON arrays parse.
       - KOMIK_DB_PATH=/data/komik.db
       - SUWAYOMI_API_URL=http://suwayomi:4567/api/graphql
       - SUWAYOMI_PAGE_BASE_URL=http://suwayomi:4567
-      - CORS_ORIGINS=http://localhost:3000
+      - CORS_ORIGINS=["http://localhost:3000"]
+      - PROXY_ALLOWED_HOSTS=["cdn.mangadex.org","uploads.mangadex.org","komiku.id","komikcast.id","komikstation.com"]
     volumes:
       - ./data:/data
     expose:
