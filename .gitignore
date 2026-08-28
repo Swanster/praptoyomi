@@ -1,0 +1,14 @@
+data/*.db
+data/*.db-shm
+data/*.db-wal
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.next/
+dist/
+build/
+.env
+.env.local
+.DS_Store
+*.log
