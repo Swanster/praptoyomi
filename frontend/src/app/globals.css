@@ -1,0 +1,6 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+:root { --reader-bg: #ffffff; --reader-text: #111111; --reader-gap: 8px; --reader-max-width: 800px; }
+.dark { --reader-bg: #0a0a0a; --reader-text: #e5e5e5; }
+html, body { background: var(--reader-bg); color: var(--reader-text); }
