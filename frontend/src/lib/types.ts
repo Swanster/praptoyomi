@@ -1,0 +1,26 @@
+export type Source = {
+  id: string; packageName: string; displayName: string; name: string;
+  lang: string; iconUrl: string | null; homeUrl: string | null; isNsfw: boolean;
+};
+export type Manga = {
+  id: number; title: string; thumbnailUrl: string | null; sourceId: string;
+  description?: string | null; author?: string | null; artist?: string | null;
+  status?: string | null; genre?: string[]; inLibrary: boolean;
+};
+export type Chapter = {
+  id: number; name: string; chapterNumber: number; uploadDate: string | null;
+  pageCount: number; isRead: boolean; lastPageRead: number; scanlator: string | null;
+  url: string; sourceOrder: number;
+};
+export type ChapterPages = {
+  chapterId: number; mangaId: number; sourceId: string; pageCount: number;
+  pages: string[];   // app-owned /api/chapter/{id}/page/{i}
+};
+export type LibraryEntry = { source_id: string; manga_id: number; added_at: string; };
+export type Progress = {
+  source_id: string; manga_id: number; chapter_id: number;
+  last_page: number; page_count: number; is_completed: number; updated_at: string;
+};
+export type CatalogSource = {
+  id: string; package_name: string; name: string; language: string; content_warning: string;
+};
