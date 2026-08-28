@@ -1,0 +1,23 @@
+import pytest
+from app.services import settings as s
+
+
+@pytest.mark.asyncio
+async def test_set_and_get(db_path):
+    assert await s.get_setting("theme") is None
+    await s.set_setting("theme", "dark")
+    assert await s.get_setting("theme") == "dark"
+
+
+@pytest.mark.asyncio
+async def test_set_unknown_key_rejects(db_path):
+    with pytest.raises(ValueError):
+        await s.set_setting("nope", "x")
+
+
+@pytest.mark.asyncio
+async def test_get_all(db_path):
+    await s.set_setting("theme", "dark")
+    await s.set_setting("nsfw_enabled", "1")
+    all_ = await s.get_all_settings()
+    assert all_["theme"] == "dark" and all_["nsfw_enabled"] == "1"
