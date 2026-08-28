@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 import httpx
 
-from app.config import settings
+from app import config
 from app.deps import http_dep
 from app.services.proxy import stream_image
 
@@ -17,7 +17,7 @@ async def proxy_image(
     referer: str | None = Query(default=None),
     http: httpx.AsyncClient = Depends(http_dep),
 ):
-    allowed = list(settings.proxy_allowed_hosts or [])
+    allowed = list(config.settings.proxy_allowed_hosts or [])
     return StreamingResponse(
         stream_image(url, referer, allowed, http),
         media_type="image/jpeg",

@@ -2,7 +2,7 @@ from __future__ import annotations
 import httpx
 from fastapi import Depends
 
-from app.config import settings
+from app import config
 from app.services.suwayomi import SuwayomiClient
 from app.services.cache import TTLCacheWrapper
 
@@ -35,4 +35,4 @@ def cache_dep() -> TTLCacheWrapper:
 
 
 def suwayomi_dep(http: httpx.AsyncClient = Depends(http_dep)) -> SuwayomiClient:
-    return SuwayomiClient(settings.suwayomi_api_url, http)
+    return SuwayomiClient(config.settings.suwayomi_api_url, http)

@@ -2,7 +2,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 import httpx
 
-from app.config import settings
+from app import config
 from app.deps import http_dep
 from app.services import catalog as cat
 from app.db.session import get_db
@@ -14,7 +14,7 @@ CATALOG_URL = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index
 
 @router.post("/sync")
 async def sync_catalog(http: httpx.AsyncClient = Depends(http_dep)) -> dict:
-    n = await cat.sync_keiyoushi_catalog(settings.db_path, CATALOG_URL, http)
+    n = await cat.sync_keiyoushi_catalog(config.settings.db_path, CATALOG_URL, http)
     return {"synced": n}
 
 
