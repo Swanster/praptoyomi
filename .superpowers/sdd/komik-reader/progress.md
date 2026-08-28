@@ -13,7 +13,11 @@ Task 4: complete (commit 1336210; supervisor self-verified 5/5 tests)
 Task 5: complete (commit 32774a4; supervisor self-verified 7/7 tests)
 Task 6: complete (commit d935aa7; implementer fixed respx.ANY brief bug; supervisor self-verified 3/3 tests)
 Task 7: complete (commit 6b65787; implementer fixed double-await paren typo; supervisor self-verified 2/2 tests)
-Task 8: complete
-Task 9: complete (commit 8815a53)
-Task 10: complete (commit e793632)
-Task 11: complete
+Task 8: complete (commit 48172f8; supervisor self-verified 10/10 tests)
+Task 9: complete (commit 8815a53; supervisor verified all 7 schema modules import)
+Task 10: complete (commit e793632; 15 routes registered, app imports cleanly)
+Task 11: complete (commit 9162644 + 51e48ed; 53/53 tests pass including 11 route tests; implementer made 6 documented deviations, all sound)
+Task 12: complete (commit 3f95040; 28 frontend files written; tsc clean; 2 trivial TS fixes to verbatim brief code)
+Task 12.1: complete (commit f6cfef4; moved 6 paths into app/(shell)/ so the shell renders; tsc clean)
+
+Backend is feature-complete and tested.
