@@ -56,7 +56,7 @@ The original `DESIGN.md` assumed we could scrape Keiyoushi sources by writing pe
 
 **Service startup:** `docker compose up` brings up Suwayomi (4567), FastAPI (8000), and Next.js dev (3000). `docker-compose.yml` is the source of truth for orchestration.
 
-**Network boundary (HARD):** the browser only ever talks to `localhost:3000` (Next.js). Next.js talks to FastAPI `8000`. FastAPI talks to Suwayomi `4567` over the Docker internal network. The browser **never** talks to Suwayomi directly. This applies to **all** image bytes too — chapter page images are streamed through `/api/chapter/{id}/page/{i}` (see §3.8), not loaded directly from Suwayomi.
+**Network boundary (HARD):** the browser only ever talks to `localhost:3000` (Next.js). Next.js talks to FastAPI `8000`. FastAPI talks to Suwayomi `4567` over the Docker internal network. The browser **never** talks to Suwayomi directly and **never** talks to FastAPI on `:8000` directly either — Next.js reverse-proxies every request whose path begins with `/api/` to FastAPI internally. This applies to JSON endpoints **and** image streams. There is no `NEXT_PUBLIC_API_BASE`; the client uses same-origin relative URLs.
 
 ---
 
@@ -452,12 +452,27 @@ app/
 
 - Single centered column, `max-width: var(--reader-max-width)` (default 800 px).
 - Each page image uses `IntersectionObserver` to lazy-load; placeholder skeleton is theme-aware.
-- `<img>` `src` is `NEXT_PUBLIC_API_BASE + pages[i]` (i.e. always `http://localhost:8000/api/chapter/9/page/3`). Never a Suwayomi URL.
+- `<img src="/api/chapter/9/page/3">` — **same-origin relative URL**, no host. Next.js' `/api/:path*` rewrite forwards the request to FastAPI (port 8000) inside the Docker network, which then streams from Suwayomi. The browser never opens a direct connection to FastAPI on `:8000` or to Suwayomi.
 - Floating page counter at bottom-right, visible 1 s after scroll stops.
 - Four-quadrant tap zones: left/right halves → scroll 1 viewport; top/bottom quarters → toggle header/footer.
 - Keyboard: `Space` / `PageDown` = next viewport, `Esc` = exit reader.
 - Save progress: POST `/api/progress` debounced 5 s, plus on `visibilitychange` and on unmount.
 
+### 5.3.1 Frontend client — same-origin `/api/...`
+
+There is **no** `NEXT_PUBLIC_API_BASE`. The typed `lib/api.ts` wraps each call in a leading `/api/...` (relative). This guarantees same-origin semantics; CORS is never an issue because the browser only ever sees `localhost:3000`. The Next.js dev server (and production build) reverse-proxies `/api/:path*` to FastAPI:
+
+```js
+// next.config.mjs
+const nextConfig = {
+  async rewrites() {
+    return [{ source: '/api/:path*', destination: 'http://backend:8000/api/:path*' }];
+  },
+};
+export default nextConfig;
+```
+
+In Docker compose, both services are on the same compose network so `http://backend:8000` resolves to the FastAPI container. The browser is unaffected. For non-Docker local dev, set the destination to `http://localhost:8000` — the browser URL is still just `localhost:3000`. No runtime env var is required for the client.
 ### 5.4 Theming
 
 - Default dark; respects `prefers-color-scheme`; toggle in settings, persisted to `app_settings.theme`.
@@ -534,7 +549,7 @@ app/
 │       └── test_cache.py
 └── frontend/
     ├── package.json
-    ├── next.config.mjs
+    ├── next.config.mjs          # /api/:path* → http://backend:8000/api/:path*
     ├── tailwind.config.ts
     ├── tsconfig.json
     ├── Dockerfile
