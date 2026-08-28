@@ -4,6 +4,7 @@
 > **Scope:** MVP end-to-end: browse source → see manga → see chapters → read (webtoon).
 > **Authoritative references (verified at design time):**
 > - Suwayomi GraphQL schema: `docs/superpowers/specs/suwayomi-schema.graphql` (snapshot of `Suwayomi-VUI/main/schema.graphql`).
+> - Suwayomi page-URL construction: read directly from `Suwayomi-Server/.../graphql/mutations/ChapterMutation.kt::fetchChapterPages` (line 460) — the `pages[i]` field is a relative path on the Suwayomi server, not an absolute CDN URL.
 > - Keiyoushi catalog sample: `backend/tests/fixtures/keiyoushi_index_real.json` (pinned snapshot of `keiyoushi/extensions/repo/index.json` at 2026-08-28, 1.39 MB, 1.377 extensions).
 
 ---
@@ -16,7 +17,7 @@ The original `DESIGN.md` assumed we could scrape Keiyoushi sources by writing pe
 - Tachidesk has been **rebranded to Suwayomi-Server** (Java 17+). It is the canonical runtime for these extensions and exposes a GraphQL API.
 - Goal "1.000+ sources" (PRD §6) is reachable **only by delegating to Suwayomi**, not by hand-writing scrapers.
 
-**This design therefore treats Suwayomi-Server as a non-negotiable dependency** and limits our code to: thin proxy + personal state + custom UI.
+**This design therefore treats Suwayomi-Server as a non-negotiable dependency** and limits our code to: thin GraphQL proxy + page-image streaming proxy + personal state + custom UI.
 
 ---
 
@@ -26,22 +27,23 @@ The original `DESIGN.md` assumed we could scrape Keiyoushi sources by writing pe
 +------------------------------------------------------------------+
 |                     Browser (localhost:3000)                      |
 |  Next.js 14 App Router: Browse → Source → Manga → Chapter → Read  |
+|  <img src="/api/chapter/{id}/page/{i}">    <-- always app-owned  |
 +--------+----------------------------------------------+----------+
          |                                              |
-         | REST/JSON                                    | <img src=...>
+         | REST/JSON                                    | <img>
          v                                              v
 +--------+-------------------------------+   +---------+-----------+
 |       FastAPI Backend (port 8000)      |   | Suwayomi-Server     |
 |                                        |   | (port 4567, Docker) |
 |  +-------------------+   +-----------+ |   |                     |
-|  | Proxy Client      |   | State     | |   | Keiyoushi           |
-|  | (httpx async) ────┼──>│ aiosqlite │ |   | extensions (.apk)   |
-|  |   GraphQL → Suwa  │   │  + WAL    | |   | loaded at startup   |
+|  | GraphQL proxy +   |   | State     | |   | Keiyoushi           |
+|  | page stream proxy ├──>│ aiosqlite │ |   | extensions (.apk)   |
+|  | (httpx async)     │   │  + WAL    | |   | loaded at startup   |
 |  +---------+---------+   +-----------+ |   +----------+----------+
 |            |                           |              ^
 |  +---------v--------+                  |              |
 |  | cache (TTLCache) |                  |  GraphQL     |
-|  | 6h / 1h / 30min  |                  |  proxy       |
+|  | 6h / 1h / 30min  |                  |  + REST      |
 |  +------------------+                  |              |
 |                                        +--------------+
 +--------+-------------------------------+
@@ -54,7 +56,7 @@ The original `DESIGN.md` assumed we could scrape Keiyoushi sources by writing pe
 
 **Service startup:** `docker compose up` brings up Suwayomi (4567), FastAPI (8000), and Next.js dev (3000). `docker-compose.yml` is the source of truth for orchestration.
 
-**Network boundary:** browser only ever talks to `localhost:3000`. Next.js talks to FastAPI `8000`. FastAPI talks to Suwayomi `4567` over the Docker internal network. The browser **never** talks to Suwayomi directly.
+**Network boundary (HARD):** the browser only ever talks to `localhost:3000` (Next.js). Next.js talks to FastAPI `8000`. FastAPI talks to Suwayomi `4567` over the Docker internal network. The browser **never** talks to Suwayomi directly. This applies to **all** image bytes too — chapter page images are streamed through `/api/chapter/{id}/page/{i}` (see §3.8), not loaded directly from Suwayomi.
 
 ---
 
@@ -66,77 +68,56 @@ Cached/derived state only. Authoritative data lives in Suwayomi.
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
--- Cached Keiyoushi catalog (extensionList.extensions). NOT the same as
--- Suwayomi's installed extensions. Refreshed daily or on POST /api/catalog/sync.
-CREATE TABLE keiyoushi_extensions (
-    package_name TEXT PRIMARY KEY,           -- d.extensionList.extensions[].packageName
-    name TEXT NOT NULL,                      -- extension.name
-    content_warning TEXT NOT NULL,           -- 'CONTENT_WARNING_SAFE' | 'CONTENT_WARNING_MIXED' | 'CONTENT_WARNING_NSFW'
-    apk_url TEXT,                            -- extension.resources.apkUrl
-    jar_url TEXT,                            -- extension.resources.jarUrl
-    icon_url TEXT,                           -- extension.resources.iconUrl
-    version_name TEXT,                       -- extension.versionName
-    version_code TEXT,                       -- extension.versionCode (string in index.json)
-    raw_json TEXT,                           -- full original extension object
+CREATE TABLE IF NOT EXISTS keiyoushi_extensions (
+    package_name TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    content_warning TEXT NOT NULL,
+    apk_url TEXT,
+    jar_url TEXT,
+    icon_url TEXT,
+    version_name TEXT,
+    version_code TEXT,
+    raw_json TEXT,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
--- Sub-sources exposed by a single Keiyoushi extension (one APK can have many
--- per-language sources). Source id is a Suwayomi-style LongString generated
--- by Keiyoushi. Used only for the "Install more" picker.
-CREATE TABLE keiyoushi_sources (
-    id TEXT NOT NULL,                        -- extension.sources[].id (LongString)
-    package_name TEXT NOT NULL,              -- FK to keiyoushi_extensions.package_name
-    name TEXT NOT NULL,                      -- extension.sources[].name
-    language TEXT NOT NULL,                  -- extension.sources[].language (NB: 'language', not 'lang')
-    home_url TEXT,                           -- extension.sources[].homeUrl
+CREATE TABLE IF NOT EXISTS keiyoushi_sources (
+    id TEXT NOT NULL,
+    package_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    language TEXT NOT NULL,
+    home_url TEXT,
     PRIMARY KEY (package_name, id),
     FOREIGN KEY (package_name) REFERENCES keiyoushi_extensions(package_name) ON DELETE CASCADE
 );
 
--- Mirror of Suwayomi's currently installed SourceType rows. Refreshed every
--- 6 h from Query.sources (in-library filter is applied in Python since
--- SourceType has no isInstalled; see §3.3).
--- NO is_enabled column: SourceType has none. NSFW is contentWarning != SAFE.
-CREATE TABLE sources (
-    id TEXT PRIMARY KEY,                     -- SourceType.id (LongString)
-    package_name TEXT NOT NULL,              -- SourceType.extension.pkgName (Suwayomi's field is pkgName, not packageName)
-    display_name TEXT NOT NULL,              -- SourceType.displayName
-    name TEXT NOT NULL,                      -- SourceType.name
-    lang TEXT NOT NULL,                      -- SourceType.lang
-    icon_url TEXT,                           -- SourceType.iconUrl
-    home_url TEXT,                           -- SourceType.homeUrl
-    is_nsfw INTEGER NOT NULL DEFAULT 0,      -- SourceType.contentWarning != SAFE
+CREATE TABLE IF NOT EXISTS sources (
+    id TEXT PRIMARY KEY,
+    package_name TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    icon_url TEXT,
+    home_url TEXT,
+    is_nsfw INTEGER NOT NULL DEFAULT 0,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
--- One per Suwayomi category (we use default + "Favorites").
--- NOTE: Suwayomi automatically creates a default category on first run; we
--- may not need to insert one ourselves. The "Favorites" category is created
--- lazily by the library service on first add.
-CREATE TABLE categories (
-    id INTEGER PRIMARY KEY,                  -- Suwayomi CategoryType.id
+CREATE TABLE IF NOT EXISTS categories (
+    id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     is_default INTEGER NOT NULL DEFAULT 0,
     order_idx INTEGER NOT NULL DEFAULT 0
 );
 
--- Local mirror of "this manga is in this user's library". Authoritative
--- source of truth for library membership is MangaType.inLibrary on Suwayomi
--- (toggled via updateManga {inLibrary: true|false}). We mirror locally so
--- the Library page and Home "Continue Reading" render without a Suwayomi
--- round-trip. We do NOT use updateMangaCategories for add/remove — that
--- mutation only assigns an existing library manga to a category.
-CREATE TABLE library_manga (
-    source_id TEXT NOT NULL,                 -- SourceType.id
-    manga_id INTEGER NOT NULL,               -- MangaType.id
+CREATE TABLE IF NOT EXISTS library_manga (
+    source_id TEXT NOT NULL,
+    manga_id INTEGER NOT NULL,
     added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (source_id, manga_id)
 );
 
--- Personal reading progress. PUSH to Suwayomi (updateChapter) but also keep
--- a local copy for fast Home/Continue-Reading rendering.
-CREATE TABLE reading_progress (
+CREATE TABLE IF NOT EXISTS reading_progress (
     source_id TEXT NOT NULL,
     manga_id INTEGER NOT NULL,
     chapter_id INTEGER NOT NULL,
@@ -147,20 +128,17 @@ CREATE TABLE reading_progress (
     PRIMARY KEY (source_id, manga_id)
 );
 
--- App-level settings (NOT Suwayomi's settings type).
-CREATE TABLE app_settings (
+CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
--- Keys: theme (dark|light), nsfw_enabled (0|1), reader_max_width_px (int),
---       reader_gap_px (int), sources_lang_filter (csv: "id,en,all")
 
-CREATE INDEX idx_ke_sources_pkg ON keiyoushi_sources(package_name);
-CREATE INDEX idx_ke_sources_lang ON keiyoushi_sources(language);
-CREATE INDEX idx_sources_lang_nsfw ON sources(lang, is_nsfw);
-CREATE INDEX idx_library_added ON library_manga(added_at DESC);
-CREATE INDEX idx_progress_updated ON reading_progress(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ke_sources_pkg ON keiyoushi_sources(package_name);
+CREATE INDEX IF NOT EXISTS idx_ke_sources_lang ON keiyoushi_sources(language);
+CREATE INDEX IF NOT EXISTS idx_sources_lang_nsfw ON sources(lang, is_nsfw);
+CREATE INDEX IF NOT EXISTS idx_library_added ON library_manga(added_at DESC);
+CREATE INDEX IF NOT EXISTS idx_progress_updated ON reading_progress(updated_at DESC);
 ```
 
 **Why this shape:**
@@ -168,7 +146,7 @@ CREATE INDEX idx_progress_updated ON reading_progress(updated_at DESC);
 - We do not duplicate manga metadata (title, author, description). Fetched on demand via `Query.manga(id)`.
 - Single-user: no `user_id` columns.
 - Keiyoushi catalog rows are **separate** from installed `sources`. They exist only to populate the "Install more" picker.
-- `library_manga` is a simple `(source_id, manga_id)` mirror of `MangaType.inLibrary`. We do not maintain a categories table beyond the Suwayomi default + one for "Favorites" — categories are Suwayomi-side metadata; for MVP we display a single Library view.
+- `library_manga` is a simple `(source_id, manga_id)` mirror of `MangaType.inLibrary`.
 
 ---
 
@@ -254,7 +232,7 @@ type ChapterType {
 | Browse latest | `fetchSourceManga(input: {source, type: LATEST, page})` | (only if `SourceType.supportsLatest`) |
 | Search | `fetchSourceManga(input: {source, type: SEARCH, page, query})` | |
 | Manga + chapters | `Mutation.fetchMangaAndChapters(input: {id: Int!, fetchManga: Boolean!, fetchChapters: Boolean!})` (**not** deprecated `fetchManga`/`fetchChapters`) | payload: `manga: MangaType!` and `chapters: [ChapterType!]!` (a **plain array**, NOT a connection). Both `fetchManga` and `fetchChapters` are required booleans on the input. We send `fetchManga: true, fetchChapters: true` to get both. |
-| Chapter pages | `Mutation.fetchChapterPages(input: {chapterId: Int!, format?: String})` | `pages: [String!]`, `chapter { id, mangaId, sourceId, pageCount }` |
+| Chapter pages | `Mutation.fetchChapterPages(input: {chapterId: Int!, format?: String})` | `pages: [String!]`, `chapter { id, mangaId, sourceId, pageCount }`. **Each `pages[i]` is a RELATIVE path on the Suwayomi server** (see §3.8), not a CDN URL. The relative path is opaque to the browser and must be wrapped before reaching it. |
 | Push progress | `Mutation.updateChapter(input: {id: Int!, patch: UpdateChapterPatchInput!})` | patch: `{lastPageRead?: Int, isRead?: Boolean, isBookmarked?: Boolean}` (all optional) |
 | **Add/remove manga from library** | `Mutation.updateManga(input: {id: Int!, patch: {inLibrary: Boolean}})` | `manga: MangaType!`. **`UpdateMangaPatchInput.inLibrary` is nullable** (`Boolean`, not `Boolean!`). **`updateMangaCategories` is NOT used for add/remove** — it only assigns an existing library manga to a category. |
 | Move manga between categories (deferred) | `Mutation.updateMangaCategories(input: {...})` | out of scope for MVP |
@@ -264,20 +242,17 @@ type ChapterType {
 
 ### 3.3 Filtering installed sources
 
-`SourceType` has no `isInstalled` field. To list only sources whose backing extension is installed:
-
-- For MVP: fetch all `Query.sources` then filter in Python by `node.extension.isInstalled == true`. Suwayomi currently returns ~1.4 k `SourceType` rows; this is fine for localhost.
-- For later: a nested filter on `SourceFilterInput` may exist in newer schema versions; the upstream `keiyoushi` index itself only has ~1.4 k sources total, so the unfiltered list is already the practical universe. Revisit if Suwayomi adds a `sources(filter: {extension: {isInstalled: {equalTo: true}}})` input.
+`SourceType` has no `isInstalled` field. For MVP we fetch all `Query.sources` then filter in Python by `node.extension.isInstalled == true`. Suwayomi currently returns ~1.4 k `SourceType` rows; fine for localhost. Revisit if Suwayomi adds a nested `sources(filter: {extension: {isInstalled: {equalTo: true}}})` input.
 
 ### 3.4 NSFW
 
-`SourceType.contentWarning: ContentWarning!` — one of `SAFE`, `MIXED`, `NSFW`. A source is treated as "NSFW" when `contentWarning != SAFE`. A user toggle hides everything not `SAFE`. (Keiyoushi's own index uses uppercase enum-prefixed strings like `CONTENT_WARNING_NSFW`; **these are different from Suwayomi's enum** and are not parsed into a Suwayomi-shaped field — see §3.6.)
+`SourceType.contentWarning: ContentWarning!` — one of `SAFE`, `MIXED`, `NSFW`. A source is treated as "NSFW" when `contentWarning != SAFE`. A user toggle hides everything not `SAFE`. Keiyoushi's index uses uppercase enum-prefixed strings like `CONTENT_WARNING_NSFW`; these are different from Suwayomi's enum and are mapped centrally in `services/catalog.py`.
 
 ### 3.5 Three ID spaces (do not conflate)
 
 | ID | Type | Where from | Used for |
 |---|---|---|---|
-| `pkg_name` | `String` | Keiyoushi `extensions[].packageName` / Suwayomi `ExtensionType.pkgName` | "Install more" picker; `updateExtension.id` (the `id` arg of `updateExtension` is the **pkgName string**) |
+| `pkg_name` | `String` | Keiyoushi `extensions[].packageName` / Suwayomi `ExtensionType.pkgName` | "Install more" picker; `updateExtension.id` |
 | `source_id` | `LongString` | `SourceType.id` (assigned by Suwayomi) | All browse/read URLs in our API |
 | `manga_id` | `Int` | `MangaType.id` | Manga detail URL; library; progress FK |
 | `chapter_id` | `Int` | `ChapterType.id` | Chapter pages URL; progress FK; `updateChapter.id` |
@@ -288,22 +263,17 @@ type ChapterType {
 
 ### 3.6 Keiyoushi `index.json` shape (verified)
 
-The real `https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json` has this top-level shape:
+The real `https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json` has this top-level shape (pinned in `backend/tests/fixtures/keiyoushi_index_real.json`):
 
 ```json
 {
   "name": "Keiyoushi Extensions",
-  "badgeLabel": "...",
-  "signingKey": "...",
-  "contact": "...",
   "extensionList": {
     "extensions": [
       {
         "name": "AHottie",
         "packageName": "eu.kanade.tachiyomi.extension.all.ahottie",
         "versionName": "1.6.4",
-        "versionCode": "4",
-        "extensionLib": "1.6",
         "contentWarning": "CONTENT_WARNING_NSFW",
         "resources": {
           "apkUrl": "https://github.com/keiyoushi/extensions/releases/download/.../tachiyomi-all.ahottie-v1.6.4.apk",
@@ -324,15 +294,7 @@ The real `https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json
 }
 ```
 
-Pinned fixture: `backend/tests/fixtures/keiyoushi_index_real.json`.
-
-Important details:
-- Container is `extensionList.extensions[]`, **not** `extensions[]`.
-- `packageName`, not `pkg`.
-- `sources[].language`, not `sources[].lang`.
-- `sources[].homeUrl` is included.
-- `contentWarning` is a string, but its values use `CONTENT_WARNING_*` prefix, **not** Suwayomi's `SAFE`/`MIXED`/`NSFW`. We map: `CONTENT_WARNING_SAFE → SAFE`, `CONTENT_WARNING_MIXED → MIXED`, `CONTENT_WARNING_NSFW → NSFW`, unknown → `MIXED` (conservative).
-- No `nsfw: 0/1` flag; do not look for one.
+Key details: `extensionList.extensions[]` (not `extensions[]`); `packageName` (not `pkg`); `sources[].language` (not `lang`); `sources[].homeUrl` present; `contentWarning` uses `CONTENT_WARNING_*` prefix (not Suwayomi's `SAFE`/`MIXED`/`NSFW`).
 
 ### 3.7 Caching strategy
 
@@ -353,27 +315,50 @@ Per-endpoint TTLs:
 | `GET /api/sources/{id}/popular?page=N` | 6 h | Popular lists rotate slowly |
 | `GET /api/sources/{id}/search?q=...` | 0 (no cache) | User-driven, must be fresh |
 | `GET /api/manga/{id}` | 1 h | Metadata after fetch |
-| `GET /api/chapter/{id}/pages` | 30 min | CDN URLs may rotate |
+| `GET /api/chapter/{id}/pages` | 30 min | CDN URLs may rotate; URLs in this response are app-owned (see §3.8) |
 | `GET /api/catalog/browse` | 24 h | Keiyoushi catalog rotates daily |
-| `GET /api/proxy/image` | 24 h | Image content does not change |
+| Page image stream (`/api/chapter/{id}/page/{i}`) | 24 h via `Cache-Control` | Image content does not change |
+| `GET /api/proxy/image` | 24 h | Fallback for non-Suwayomi URLs |
 
 **No Redis for MVP.** Single-user + localhost; in-process cache suffices.
 
-### 3.8 Image proxy — SSRF-hardened
+### 3.8 Chapter page images — app-owned `/api/chapter/{id}/page/{i}` streaming proxy
 
-Even on localhost, an unrestricted `/api/proxy/image?url=...` is an open-proxy / SSRF risk. We restrict the proxy:
+`fetchChapterPages.pages: [String!]!` is **not** a list of absolute image URLs. Each string is a path on the Suwayomi server, of the form
+
+```
+/api/v1/manga/{mangaId}/chapter/{chapterIndex}/page/{pageIndex}?{query}
+```
+
+(verified by reading `Suwayomi-Server/.../graphql/mutations/ChapterMutation.kt::fetchChapterPages`, line 460: `"/api/v1/manga/${chapter.mangaId}/chapter/${chapter.index}/page/${index}$params"`).
+
+Spec §1 forbids the browser from talking to Suwayomi directly. We **never** return these paths to the browser. Instead the FastAPI router rewrites each `pages[i]` to an **app-owned** URL that the browser can fetch:
+
+- `pages[i]` (Suwayomi relative path) → `/api/chapter/{chapterId}/page/{i}` (app-owned relative URL).
+
+When the browser hits `/api/chapter/{chapterId}/page/{i}`, the FastAPI `chapter` router:
+
+1. Validates `i` against the chapter's `pageCount` (the value returned by `fetchChapterPages` and stored in cache).
+2. Re-fetches `fetchChapterPages` if no `pages[i]` is cached, then maps index `i` to the Suwayomi path stored at that index.
+3. Streams the response body from `http://suwayomi:4567{suwayomi_path}` (Docker-internal hostname, NOT browser-reachable). Sets `Content-Type` from upstream. Sets `Cache-Control: public, max-age=86400, immutable`. No redirects. 50 MB cap (consistent with §3.9).
+
+**Network boundary preserved:** the browser's `<img src="/api/chapter/{id}/page/{i}">` only ever reaches `localhost:3000` (which is reverse-proxied to FastAPI). The Suwayomi hostname is never exposed to the browser. `http://suwayomi:4567` works for FastAPI's container-to-container call because Docker DNS resolves it; that hostname is not browser-resolvable, which is the whole point.
+
+**Implementation note (not a contract change):** if we later want to reduce the per-image round-trip, we can add an `httpx.AsyncClient` connection pool tuned for image streaming; for MVP, default pool is fine.
+
+### 3.9 SSRF-hardened image proxy (fallback)
+
+The proxy endpoint `/api/proxy/image?url=&referer=` exists for non-Suwayomi URLs (e.g. an extension that returns an absolute CDN thumbnail, or the Keiyoushi icon). It is the fallback path; the reader does not use it directly.
 
 - **Scheme allowlist:** `https` only. Reject `http`, `ftp`, `data`, `file`, `gopher`, etc.
-- **Host allowlist:** only hosts in `proxy.allowed_extra_hosts` (config) plus hosts we have actually seen returned by Suwayomi (Komiku, MangaDex, etc.). Reject everything else with `400 Bad Proxy Target`.
+- **Host allowlist:** only hosts in `settings.proxy_allowed_hosts` (config) plus hosts we have actually seen returned by Suwayomi.
 - **DNS pre-resolution:** resolve the hostname to a list of IPs **before** the request. Reject if any IP is in `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1/128`, `fc00::/7`, or `0.0.0.0`. This blocks DNS-rebinding and intranet probing.
 - **No redirects:** disable `httpx` redirect following. If a 3xx arrives, return the upstream's status to the client without following.
 - **Size cap:** abort if `Content-Length` > 50 MB, or if the chunked stream exceeds 50 MB.
 - **Headers:** forward `User-Agent` (random desktop pool) and `Referer` (from query param, host also allowlisted) only. Strip cookies, auth headers, and `X-Forwarded-*`.
 - **Response cache:** `Cache-Control: public, max-age=86400, immutable`.
 
-**For 90%+ of sources the proxy is unnecessary** — Suwayomi returns CDN URLs that browsers fetch directly. The proxy is the fallback. Our reader chooses `<img src={url}>` directly, and falls back to `/api/proxy/image?url=...&referer=...` only when the image fails to load (one retry).
-
-### 3.9 Catalog sync (Keiyoushi)
+### 3.10 Catalog sync (Keiyoushi)
 
 - `keiyoushi/repo/index.json` is the catalog of 1.000+ extensions (§3.6).
 - We **do not** auto-install. Sync flow:
@@ -394,7 +379,8 @@ Even on localhost, an unrestricted `/api/proxy/image?url=...` is an open-proxy /
 | GET | `/sources/{source_id}/latest?page=1` | `fetchSourceManga LATEST` | 6 h |
 | GET | `/sources/{source_id}/search?q=&page=1` | `fetchSourceManga SEARCH` | none |
 | GET | `/manga/{manga_id}` | `fetchMangaAndChapters` | 1 h |
-| GET | `/chapter/{chapter_id}/pages` | `fetchChapterPages` | 30 min |
+| GET | `/chapter/{chapter_id}/pages` | `fetchChapterPages` (return with **rewritten** `pages: [String!]`) | 30 min |
+| GET | `/chapter/{chapter_id}/page/{page_index}` | streams from `http://suwayomi:4567{page_path}` | 24 h via `Cache-Control` |
 | POST | `/progress` | `updateChapter` (push) + SQLite (cache) | – |
 | GET | `/library` | SQLite | – |
 | POST | `/library/{source_id}/{manga_id}` | **`updateManga({id, patch:{inLibrary: true}})`** + SQLite mirror | invalidates `manga:{id}` |
@@ -408,9 +394,23 @@ Even on localhost, an unrestricted `/api/proxy/image?url=...` is an open-proxy /
 | GET | `/proxy/image?url=&referer=` | SSRF-hardened upstream fetch | 24 h |
 | GET | `/health` | `{"ok": true}` | – |
 
-**No `/extensions/{pkg}/toggle` endpoint** — there is no toggle in Suwayomi. To remove a source, the user uninstalls the whole extension APK.
+**No `/extensions/{pkg}/toggle` endpoint.** No toggle in Suwayomi.
 
-**Library add/remove is `updateManga({patch:{inLibrary: …}})`, never `updateMangaCategories`.** `updateMangaCategories` is reserved for assigning a manga to a category; it does not toggle library membership.
+**Library add/remove is `updateManga({patch:{inLibrary: …}})`, never `updateMangaCategories`.** `updateMangaCategories` is reserved for category assignment.
+
+**`/api/chapter/{chapter_id}/pages` response shape (per §3.8):**
+
+```json
+{
+  "chapter_id": 9,
+  "manga_id": 1,
+  "source_id": "a:en",
+  "page_count": 24,
+  "pages": ["/api/chapter/9/page/0", "/api/chapter/9/page/1", ...]
+}
+```
+
+Every entry in `pages` is an **app-owned** path under our `/api` prefix, not a Suwayomi path.
 
 **Error model:** `{"error": {"code": "string", "message": "string"}}` with appropriate 4xx/5xx. Stack traces never leak to clients (FastAPI `debug=False`).
 
@@ -433,7 +433,7 @@ app/
 │       └── manga/[manga_id]/
 │           └── page.tsx    # Manga detail: cover, synopsis, chapter list
 ├── read/[source_id]/[manga_id]/[chapter_id]/
-│   └── page.tsx            # Webtoon reader (vertical scroll, infinite pages)
+│   └── page.tsx            # Webtoon reader; images from /api/chapter/{id}/page/{i}
 ├── library/
 │   └── page.tsx            # Favorites grid
 ├── browse/
@@ -452,13 +452,11 @@ app/
 
 - Single centered column, `max-width: var(--reader-max-width)` (default 800 px).
 - Each page image uses `IntersectionObserver` to lazy-load; placeholder skeleton is theme-aware.
+- `<img>` `src` is `NEXT_PUBLIC_API_BASE + pages[i]` (i.e. always `http://localhost:8000/api/chapter/9/page/3`). Never a Suwayomi URL.
 - Floating page counter at bottom-right, visible 1 s after scroll stops.
-- Four-quadrant tap zones:
-  - Left / right halves → scroll 1 viewport
-  - Top / bottom quarters → toggle header/footer
+- Four-quadrant tap zones: left/right halves → scroll 1 viewport; top/bottom quarters → toggle header/footer.
 - Keyboard: `Space` / `PageDown` = next viewport, `Esc` = exit reader.
 - Save progress: POST `/api/progress` debounced 5 s, plus on `visibilitychange` and on unmount.
-- Image source: direct CDN URL by default. On `<img onError>`, retry through `/api/proxy/image`.
 
 ### 5.4 Theming
 
@@ -487,7 +485,7 @@ app/
 ├── data/                                        # gitignored
 │   └── komik.db
 ├── backend/
-│   ├── pyproject.toml                           # uv-managed
+│   ├── pyproject.toml
 │   ├── Dockerfile
 │   ├── app/
 │   │   ├── main.py
@@ -499,25 +497,37 @@ app/
 │   │   ├── schemas/
 │   │   ├── services/
 │   │   │   ├── suwayomi.py
-│   │   │   ├── catalog.py                       # parses real index.json shape
+│   │   │   ├── catalog.py
 │   │   │   ├── cache.py
-│   │   │   ├── proxy.py
+│   │   │   ├── proxy.py                       # SSRF-hardened fallback
+│   │   │   ├── pages.py                       # NEW: page-index → Suwayomi path, streaming
 │   │   │   ├── progress.py
-│   │   │   ├── library.py                       # uses updateManga + SQLite mirror
+│   │   │   ├── library.py                     # updateManga + mirror
 │   │   │   ├── extensions.py
 │   │   │   ├── settings.py
 │   │   │   └── sources.py
 │   │   └── routers/
+│   │       ├── health.py
+│   │       ├── sources.py
+│   │       ├── manga.py
+│   │       ├── chapter.py                     # GET /pages (rewritten) + GET /page/{i}
+│   │       ├── library.py
+│   │       ├── progress.py
+│   │       ├── settings.py
+│   │       ├── extensions.py
+│   │       ├── catalog.py
+│   │       └── proxy.py
 │   └── tests/
 │       ├── conftest.py
-│       ├── fixtures/keiyoushi_index_real.json   # pinned
-│       ├── test_catalog_sync.py                 # uses real fixture
+│       ├── fixtures/keiyoushi_index_real.json
+│       ├── test_catalog_sync.py
 │       ├── test_suwayomi_client.py
 │       ├── test_sources_routes.py
 │       ├── test_manga_routes.py
-│       ├── test_chapter_pages_route.py
+│       ├── test_chapter_pages_route.py        # verifies rewrite
+│       ├── test_chapter_page_stream.py        # NEW: integration test for /page/{i}
 │       ├── test_progress_route.py
-│       ├── test_library_route.py                # verifies updateManga + mirror
+│       ├── test_library_route.py
 │       ├── test_settings_route.py
 │       ├── test_extensions_install.py
 │       ├── test_proxy_ssrf.py
@@ -531,11 +541,11 @@ app/
     ├── src/
     │   ├── app/
     │   ├── components/
-    │   │   ├── ui/                              # shadcn primitives
-    │   │   ├── layout/                          # Sidebar, Topbar, ThemeToggle
-    │   │   ├── reader/                          # WebtoonViewer, ImageItem, PageCounter
-    │   │   ├── manga/                           # MangaCard, ChapterList, MangaHeader
-    │   │   ├── sources/                         # SourceCard, SourceGrid
+    │   │   ├── ui/
+    │   │   ├── layout/                        # Sidebar, Topbar, ThemeToggle
+    │   │   ├── reader/                        # WebtoonViewer, ImageItem, PageCounter
+    │   │   ├── manga/                         # MangaCard, ChapterList, MangaHeader
+    │   │   ├── sources/                       # SourceCard, SourceGrid
     │   │   └── providers/QueryProvider.tsx
     │   ├── lib/api.ts
     │   ├── lib/types.ts
@@ -549,16 +559,11 @@ app/
 
 ## 7. Dependencies
 
-**Backend** (`pyproject.toml`):
-- `fastapi`, `uvicorn[standard]`, `aiosqlite`, `httpx`, `pydantic`, `pydantic-settings`, `cachetools`, `pytest`, `pytest-asyncio`, `respx`.
+**Backend** (`pyproject.toml`): `fastapi`, `uvicorn[standard]`, `aiosqlite`, `httpx`, `pydantic`, `pydantic-settings`, `cachetools`, `pytest`, `pytest-asyncio`, `respx`.
 
-**Frontend** (`package.json`):
-- `next@14`, `react@18`, `typescript@5`, `tailwindcss@3`, `@tanstack/react-query@5`, `zustand`, `lucide-react`, `clsx`, `tailwind-merge`.
+**Frontend** (`package.json`): `next@14`, `react@18`, `typescript@5`, `tailwindcss@3`, `@tanstack/react-query@5`, `zustand`, `lucide-react`, `clsx`, `tailwind-merge`.
 
-**Infra** (`docker-compose.yml`):
-- `ghcr.io/suwayomi/suwayomi-server:latest` (JRE 17+ bundled). Port 4567. Volume mount for extension cache so installs persist.
-- Backend: Python 3.12-slim.
-- Frontend: Node 20-alpine + dev server.
+**Infra** (`docker-compose.yml`): `ghcr.io/suwayomi/suwayomi-server:latest` (JRE 17+). Port 4567. Volume mount for extension cache so installs persist. Backend: Python 3.12-slim. Frontend: Node 20-alpine + dev server.
 
 ---
 
@@ -566,13 +571,14 @@ app/
 
 ### 8.1 Backend tests (pytest + httpx + respx)
 
-- `test_catalog_sync` — uses pinned `keiyoushi_index_real.json`; assert 1.377+ extensions after sync; verify `packageName` (not `pkg`), `resources.apkUrl` (not `apk`), `sources[].language` (not `lang`), `sources[].homeUrl`; verify `CONTENT_WARNING_NSFW` mapped to local NSFW flag.
+- `test_catalog_sync` — uses pinned `keiyoushi_index_real.json`; assert 1.377+ extensions after sync; verify `packageName`, `resources.apkUrl`, `sources[].language`, `sources[].homeUrl`; verify `CONTENT_WARNING_NSFW` mapped to local NSFW flag.
 - `test_suwayomi_client` — verifies exact GraphQL operations from §3.2 with the right field selections; includes `set_in_library` calling `updateManga({patch:{inLibrary: ...}})`.
 - `test_sources_routes` — `/api/sources` returns Suwayomi response verbatim; cache hit on second call; NSFW filter (contentWarning != SAFE) honored.
 - `test_manga_routes` — uses `fetchMangaAndChapters` (not deprecated `fetchManga`/`fetchChapters`).
-- `test_chapter_pages_route` — returns `pages: [String!]`; 30-min cache.
+- `test_chapter_pages_route` — returns `pages: [String!]`; **every entry starts with `/api/chapter/...`** (NOT `/api/v1/...`); the Suwayomi relative path `/api/v1/...` must never appear in the response.
+- `test_chapter_page_stream` (integration) — using `httpx.MockTransport` for the Suwayomi side: GET `/api/chapter/9/page/0` issues an internal request to `http://suwayomi:4567/api/v1/manga/1/chapter/2/page/0?...`; response body bytes are streamed through unchanged; `Content-Type` is propagated; `Cache-Control: public, max-age=86400, immutable` is set; non-existent index returns 404.
 - `test_progress_route` — POST writes to SQLite AND pushes to Suwayomi `updateChapter`; `is_completed` flips at `lastPage == pageCount`.
-- `test_library_route` — **CRITICAL**: POST `/api/library/{sid}/{mid}` calls `updateManga({id, patch:{inLibrary: true}})` (NOT `updateMangaCategories`); DELETE calls `updateManga({id, patch:{inLibrary: false}})`; SQLite mirror is updated; on Suwayomi failure, local mirror is rolled back.
+- `test_library_route` — POST/DELETE updates both local SQLite and Suwayomi `updateManga` with `inLibrary` patch.
 - `test_settings_route` — get/set NSFW flag; subsequent `/sources` request filters accordingly.
 - `test_extensions_install` — `POST /api/extensions/{pkg}/install` sends `updateExtension(id: pkg, patch: {install: true})`; `uninstall` sends `{uninstall: true}`; `sources` cache invalidated. **No `/toggle` endpoint exists.**
 - `test_proxy_ssrf` — rejects `http://`/`file://`/`ftp://`; rejects host not in allowlist; resolves `localhost`/`127.0.0.1`/`169.254.169.254`/`10.0.0.0/8` and blocks; does not follow redirects; aborts when `Content-Length` > 50 MB.
@@ -585,7 +591,7 @@ End-to-end smoke after `docker compose up`:
 1. Open `http://localhost:3000/sources`. Confirm at least one Suwayomi-installed source renders.
 2. Click a source → `/sources/{id}` → switch to "Popular" tab → grid loads.
 3. Click a manga → detail page with chapter list → click "Add to Library" → button changes to "Remove from Library" (UI mirror reflects `inLibrary: true` from Suwayomi).
-4. Click chapter → reader page → scroll → images appear.
+4. Click chapter → reader page → scroll → **all page images load** (this is the test that catches the page-URL bug if §3.8 is wrong). Network tab shows every request going to `localhost:3000`/FastAPI; **no request goes to `localhost:4567` or any Suwayomi host from the browser**.
 5. Background the tab 30 s → reopen → click "Continue Reading" on home → land on last chapter at last page.
 6. `/browse` → search for a Keiyoushi extension not yet installed → click "Install" → toast → eventually source appears in `/sources` (Suwayomi's install is async; 5–30 s).
 7. Settings → toggle NSFW on → reload `/sources` → non-SAFE sources appear.
@@ -605,7 +611,7 @@ If any of the seven fails, the MVP is not done.
 - Mobile native apps
 - **Per-source enable/disable** (not supported by Suwayomi; uninstall is the only way to remove a source)
 - **Nested filter `extension.isInstalled` on `Query.sources`** — for MVP we filter in Python after the unfiltered fetch
-- **Custom categories / `updateMangaCategories`** — single "Library" view backed by `MangaType.inLibrary`; no per-category filtering in MVP
+- **Custom categories / `updateMangaCategories`** — single "Library" view backed by `MangaType.inLibrary`
 - **Per-chapter `isBookmarked`** — not surfaced in the UI even though `UpdateChapterPatchInput` supports it
 
 These are explicitly deferred. The PRD's success metrics in §6 are still satisfied because the *infrastructure* is in place to add them later.
@@ -617,11 +623,14 @@ These are explicitly deferred. The PRD's success metrics in §6 are still satisf
 | Risk | Mitigation |
 |---|---|
 | Suwayomi schema drift | Pin schema snapshot in `docs/superpowers/specs/suwayomi-schema.graphql`; on server upgrade, re-run introspection and diff. Tests fail loudly if a field disappears. |
-| Keiyoushi `index.json` shape change | Pinned real fixture `backend/tests/fixtures/keiyoushi_index_real.json`; tests parse it; mapping function is isolated in `services/catalog.py` and easy to update. |
-| SSRF via image proxy | Allowlist + DNS pre-resolution + no-redirects. Covered by `test_proxy_ssrf`. |
+| Keiyoushi `index.json` shape change | Pinned real fixture `backend/tests/fixtures/keiyoushi_index_real.json`; tests parse it; mapping function is isolated in `services/catalog.py`. |
+| SSRF via fallback image proxy | Allowlist + DNS pre-resolution + no-redirects. Covered by `test_proxy_ssrf`. |
+| Reader images not loading because of a page-URL contract mistake | `test_chapter_pages_route` asserts the response contains only `/api/chapter/...` paths, never `/api/v1/...`. `test_chapter_page_stream` exercises the full stream path end-to-end. |
 | Stale data after extension install/uninstall | 6 h cache TTL on `/sources`; explicit invalidation in `extensions.py` after every install/uninstall. |
 | Stale data after library toggle | `manga:{id}` cache invalidated on every POST/DELETE `/library/...`; Suwayomi is the source of truth and is called first. |
 | Suwayomi restart loses local install state | Mount Suwayomi's data dir as a Docker volume. |
 | User expects a "disable source" toggle | Settings UI does not show one; uninstalling is documented in "Manage extensions" with a confirmation dialog. |
+| Mixed/NSFW confusion across Suwayomi vs Keiyoushi enums | `ContentWarning` mapping is isolated in `services/catalog.py`. |
 | Library button does nothing on Suwayomi (silent mirror) | Test asserts Suwayomi `updateManga` was called with `inLibrary: true/false` and that the response was inspected for confirmation. |
-| Selection drift from schema (e.g. `extension { packageName }` instead of `pkgName`, `chapters(first: ...){nodes...}` instead of plain array) | The pinned schema is the only source of truth. `lsp`/grep verification in `services/suwayomi.py` against `docs/superpowers/specs/suwayomi-schema.graphql` before each major refactor. |
+| Selection drift from schema (e.g. `extension { packageName }` instead of `pkgName`, `chapters(first: ...){nodes...}` instead of plain array) | The pinned schema is the only source of truth. CI grep verification in `services/suwayomi.py` against `docs/superpowers/specs/suwayomi-schema.graphql` before each major refactor. |
+| Browser hits Suwayomi directly (violates §1 network boundary) | `pages` are always app-owned `/api/chapter/...` paths. The Suwayomi hostname is never returned to the browser. The streaming proxy is the only path that talks to Suwayomi. |
