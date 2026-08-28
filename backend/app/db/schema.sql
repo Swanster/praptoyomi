@@ -1,0 +1,74 @@
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS keiyoushi_extensions (
+    package_name TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    content_warning TEXT NOT NULL,
+    apk_url TEXT,
+    jar_url TEXT,
+    icon_url TEXT,
+    version_name TEXT,
+    version_code TEXT,
+    raw_json TEXT,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS keiyoushi_sources (
+    id TEXT NOT NULL,
+    package_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    language TEXT NOT NULL,
+    home_url TEXT,
+    PRIMARY KEY (package_name, id),
+    FOREIGN KEY (package_name) REFERENCES keiyoushi_extensions(package_name) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS sources (
+    id TEXT PRIMARY KEY,
+    package_name TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    icon_url TEXT,
+    home_url TEXT,
+    is_nsfw INTEGER NOT NULL DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS categories (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    order_idx INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS library_manga (
+    source_id TEXT NOT NULL,
+    manga_id INTEGER NOT NULL,
+    added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (source_id, manga_id)
+);
+
+CREATE TABLE IF NOT EXISTS reading_progress (
+    source_id TEXT NOT NULL,
+    manga_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    last_page INTEGER NOT NULL DEFAULT 0,
+    page_count INTEGER NOT NULL DEFAULT 0,
+    is_completed INTEGER NOT NULL DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (source_id, manga_id)
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_ke_sources_pkg ON keiyoushi_sources(package_name);
+CREATE INDEX IF NOT EXISTS idx_ke_sources_lang ON keiyoushi_sources(language);
+CREATE INDEX IF NOT EXISTS idx_sources_lang_nsfw ON sources(lang, is_nsfw);
+CREATE INDEX IF NOT EXISTS idx_library_added ON library_manga(added_at DESC);
+CREATE INDEX IF NOT EXISTS idx_progress_updated ON reading_progress(updated_at DESC);
