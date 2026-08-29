@@ -1,13 +1,12 @@
 'use client';
 import Link from 'next/link';
-import { BookOpen, Library, Settings, Compass, Home } from 'lucide-react';
+import { BookOpen, Settings, Compass, Home } from 'lucide-react';
 import { useUiStore } from '@/stores/ui';
 import { cn } from '@/lib/utils';
 const nav = [
   { href: '/', label: 'Home', icon: Home },
   { href: '/sources', label: 'Sources', icon: Compass },
   { href: '/browse', label: 'Browse', icon: BookOpen },
-  { href: '/library', label: 'Library', icon: Library },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 export function Sidebar() {
