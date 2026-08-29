@@ -1,0 +1,9 @@
+name = "komik"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+# `next-on-pages` emits:
+#   .vercel/output/static/         — static assets
+#   .vercel/output/functions/_worker.js/ — SSR Worker bundle
+# Pointing at `.vercel/output` (parent) keeps the SSR bundle.
+pages_build_output_dir = ".vercel/output"

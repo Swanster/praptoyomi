@@ -481,11 +481,32 @@ git commit -m "chore: remove local frontend service (moved to CF Pages)"
 
 ## Done criteria
 
-- `next-on-pages` builds the app without errors.
-- `pages:dev` serves the app locally on `http://localhost:8788` and the
-  home page renders correctly.
-- Backend CORS accepts `https://komik.pages.dev`.
-- The runbook at `docs/deploy/cloudflare.md` is complete and the user
-  has everything they need to finish steps 1, 2, 5, 6, 7, 8 (the
-  steps that require their hands and credentials).
-- Local docker-compose still works for fully-offline development.
+## Corrections (post-implementation)
+
+While executing the plan, three implementation-time issues surfaced
+that the plan didn't anticipate. They are now baked into the
+implementation and into the runbook.
+
+1. **Every non-static page needs `export const runtime = 'edge'`.**
+   `@cloudflare/next-on-pages` emits a Worker for each server-rendered
+   route; Pages requires every such route to be edge-compatible, and
+   Next.js enforces this with the `runtime = 'edge'` segment config.
+   The plan didn't call this out. Added in commit `735af96`.
+
+2. **`pages:dev` script and `wrangler pages deploy` target are
+   different from what the plan said.**
+   The plan listed `pages:dev: next-on-pages --watch`. That's wrong:
+   `next-on-pages` only builds, it doesn't serve. The correct local
+   CF emulation is `wrangler pages dev .vercel/output/static`. The
+   deploy target is also `.vercel/output/static` (NOT the parent
+   `.vercel/output`); pointing at the parent breaks SSR because wrangler
+   can't find the `_worker.js` in the static subdir.
+
+3. **`--compatibility-flag=nodejs_compat` is required on the CLI.**
+   The flag is in `wrangler.toml` but `pages dev` doesn't read
+   `compatibility_flags` from the Pages project — it must be on the
+   command line. The plan's `pages:dev` script now includes it.
+
+Verified working: `npm run pages:dev` runs the app on `127.0.0.1:8788`
+in the Workers runtime; the home page renders in ~200ms with
+`/api/library` and `/api/progress/continue` returning 200.

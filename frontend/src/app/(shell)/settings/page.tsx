@@ -1,4 +1,5 @@
 import { getSetting, setSetting } from '@/lib/api';
+export const runtime = 'edge';
 import { revalidatePath } from 'next/cache';
 
 export default async function SettingsPage() {

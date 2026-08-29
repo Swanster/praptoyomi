@@ -1,4 +1,5 @@
 import { getChapterPages } from '@/lib/api';
+export const runtime = 'edge';
 import { WebtoonViewer } from '@/components/reader/WebtoonViewer';
 
 export default async function ReadPage({ params }: { params: { source_id: string; manga_id: string; chapter_id: string } }) {

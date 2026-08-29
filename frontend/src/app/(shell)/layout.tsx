@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+export const runtime = 'edge';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Topbar } from '@/components/layout/Topbar';
 export default function ShellLayout({ children }: { children: ReactNode }) {

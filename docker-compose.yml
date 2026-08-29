@@ -21,7 +21,7 @@ services:
       - KOMIK_DB_PATH=/data/komik.db
       - SUWAYOMI_API_URL=http://suwayomi:4567/api/graphql
       - SUWAYOMI_PAGE_BASE_URL=http://suwayomi:4567
-      - CORS_ORIGINS=["http://localhost:3000"]
+      - CORS_ORIGINS=["http://localhost:3000","https://komik.pages.dev"]
       - PROXY_ALLOWED_HOSTS=["cdn.mangadex.org","uploads.mangadex.org","komiku.id","komikcast.id","komikstation.com"]
     volumes:
       - ./data:/data
@@ -29,17 +29,10 @@ services:
       - "8000"   # not published to host; reached via the compose network
     restart: unless-stopped
 
-  frontend:
-    build: ./frontend
-    container_name: komik-frontend
-    depends_on:
-      - backend
-    # No source volume mounts: the image bakes the production build
-    # (next build + next start) so first-visit route loads are <200ms
-    # instead of the 1-2s dev-mode cold-compile. To iterate on frontend
-    # code, run `docker compose up -d --build frontend`.
-    ports:
-      - "3000:3000"
-    restart: unless-stopped
+# Frontend was here. It has moved to Cloudflare Pages (see
+# docs/deploy/cloudflare.md). The local docker-compose stack is now
+# just Suwayomi + the FastAPI backend; the public ingress is the
+# Cloudflare Tunnel.
+
 volumes:
   suwayomi_data:

@@ -1,4 +1,5 @@
 import { popular, latest, search } from '@/lib/api';
+export const runtime = 'edge';
 import { MangaCard } from '@/components/manga/MangaCard';
 import Link from 'next/link';
 

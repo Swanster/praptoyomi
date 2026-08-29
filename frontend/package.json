@@ -6,17 +6,20 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "lint": "next lint"
+    "lint": "next lint",
+    "pages:build": "next-on-pages",
+    "pages:dev": "wrangler pages dev .vercel/output/static --port 8788 --ip 127.0.0.1 --compatibility-date=2024-09-23 --compatibility-flag=nodejs_compat",
+    "pages:deploy": "wrangler pages deploy .vercel/output/static --project-name=komik --compatibility-date=2024-09-23 --compatibility-flag=nodejs_compat"
   },
   "dependencies": {
+    "@tanstack/react-query": "5.51.23",
+    "clsx": "2.1.1",
+    "lucide-react": "0.424.0",
     "next": "14.2.5",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "@tanstack/react-query": "5.51.23",
-    "zustand": "4.5.4",
-    "lucide-react": "0.424.0",
-    "clsx": "2.1.1",
-    "tailwind-merge": "2.4.0"
+    "tailwind-merge": "2.4.0",
+    "zustand": "4.5.4"
   },
   "devDependencies": {
     "@types/node": "20.14.10",
@@ -25,6 +28,7 @@
     "autoprefixer": "10.4.19",
     "postcss": "8.4.39",
     "tailwindcss": "3.4.6",
-    "typescript": "5.5.3"
+    "typescript": "5.5.3",
+    "wrangler": "^4.127.1"
   }
 }

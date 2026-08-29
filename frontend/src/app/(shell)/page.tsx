@@ -1,4 +1,5 @@
 import Link from 'next/link';
+export const runtime = 'edge';
 import { listContinueReading, listLibrary } from '@/lib/api';
 import { MangaCard } from '@/components/manga/MangaCard';
 import { Compass } from 'lucide-react';

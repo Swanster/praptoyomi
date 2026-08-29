@@ -1,4 +1,5 @@
 import { browseCatalog, installExtension, syncCatalog } from '@/lib/api';
+export const runtime = 'edge';
 import { revalidatePath } from 'next/cache';
 
 export default async function BrowsePage({ searchParams }: { searchParams: { q?: string; language?: string } }) {

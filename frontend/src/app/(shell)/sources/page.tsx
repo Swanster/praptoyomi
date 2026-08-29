@@ -1,4 +1,5 @@
 import { listSources, getSetting } from '@/lib/api';
+export const runtime = 'edge';
 import { SourceGrid } from '@/components/sources/SourceGrid';
 import Link from 'next/link';
 

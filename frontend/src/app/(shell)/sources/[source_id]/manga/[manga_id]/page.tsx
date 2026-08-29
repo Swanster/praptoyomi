@@ -1,4 +1,5 @@
 import { getManga } from '@/lib/api';
+export const runtime = 'edge';
 import { MangaHeader } from '@/components/manga/MangaHeader';
 import { ChapterList } from '@/components/manga/ChapterList';
 import { notFound } from 'next/navigation';
@@ -14,7 +15,7 @@ export default async function MangaPage({ params }: { params: { source_id: strin
       <MangaHeader manga={manga} />
       <section>
         <h2 className="text-lg font-semibold mb-2">Chapters</h2>
-        <ChapterList sourceId={canonical} mangaId={manga.id} chapters={chapters.nodes} />
+        <ChapterList sourceId={canonical} mangaId={manga.id} chapters={chapters} />
       </section>
     </div>
   );

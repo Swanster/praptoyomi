@@ -12,3 +12,11 @@ build/
 .env.local
 .DS_Store
 *.log
+
+# Cloudflare
+frontend/.dev.vars
+frontend/.dev.vars.*
+frontend/.vercel/
+frontend/node_modules/.cache/wrangler/
+cloudflared/
+*.tunnel.json

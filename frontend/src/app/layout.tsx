@@ -1,4 +1,5 @@
 import './globals.css';
+export const runtime = 'edge';
 import type { ReactNode } from 'react';
 import { QueryProvider } from '@/components/providers/QueryProvider';
 export const metadata = { title: 'Komik', description: 'Web comic reader' };
