@@ -1,4 +1,7 @@
 services:
+  # Suwayomi is the only piece that needs docker — it ships as a single
+  # Java jar inside a Debian image. Everything else (the FastAPI
+  # backend, the Cloudflare Tunnel) runs natively on the host.
   suwayomi:
     image: ghcr.io/suwayomi/suwayomi-server:latest
     container_name: komik-suwayomi
@@ -15,37 +18,6 @@ services:
     volumes:
       - suwayomi_data:/data
     restart: unless-stopped
-
-  backend:
-    build: ./backend
-    container_name: komik-backend
-    depends_on:
-      - suwayomi
-    environment:
-      # pydantic-settings v2 calls json.loads on complex-typed list fields
-      # when reading from env. Bare strings fail; JSON arrays parse.
-      - KOMIK_DB_PATH=/data/komik.db
-      - SUWAYOMI_API_URL=http://suwayomi:4567/api/graphql
-      - SUWAYOMI_PAGE_BASE_URL=http://suwayomi:4567
-      - CORS_ORIGINS=["http://localhost:3000","https://komik.pages.dev"]
-      - PROXY_ALLOWED_HOSTS=["cdn.mangadex.org","uploads.mangadex.org","komiku.id","komikcast.id","komikstation.com"]
-    volumes:
-      - ./data:/data
-    # Publish 8000 to the host so cloudflared (running on the host)
-    # can reach the backend at http://localhost:8000. The Cloudflare
-    # Tunnel then exposes this over HTTPS to the public internet.
-    # When the frontend was a local container, Next.js proxied the
-    # /api calls to backend:8000 on the docker network, so we never
-    # needed 8000 on the host. Now that the frontend lives on
-    # Cloudflare Pages, the tunnel must reach the backend directly.
-    ports:
-      - "8000:8000"
-    restart: unless-stopped
-
-# Frontend was here. It has moved to Cloudflare Pages (see
-# docs/deploy/cloudflare.md). The local docker-compose stack is now
-# just Suwayomi + the FastAPI backend; the public ingress is the
-# Cloudflare Tunnel.
 
 volumes:
   suwayomi_data:

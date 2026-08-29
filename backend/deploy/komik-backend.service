@@ -1,0 +1,43 @@
+[Unit]
+Description=Komik FastAPI backend
+After=network.target
+
+# The backend talks to Suwayomi over GraphQL; if Suwayomi is in
+# docker on the same host, it listens on 127.0.0.1:4567.
+Wants=komik-suwayomi.service
+After=komik-suwayomi.service
+
+[Service]
+Type=simple
+User=komik
+Group=komik
+WorkingDirectory=/opt/komik/backend
+
+# Adjust to your installed Python. If using `uv`, the venv is at
+# /opt/komik/backend/.venv.
+Environment="PATH=/opt/komik/backend/.venv/bin:/usr/local/bin:/usr/bin"
+Environment="PYTHONUNBUFFERED=1"
+EnvironmentFile=-/etc/komik/backend.env
+
+# Run via uv (preferred — keeps deps in sync with uv.lock):
+ExecStart=/usr/local/bin/uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# If you don't use uv, replace the line above with the venv binary:
+# ExecStart=/opt/komik/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+Restart=on-failure
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/komik
+ProtectHome=true
+PrivateTmp=true
+
+# Resource limits (matches the 2 GB NUC budget)
+LimitNOFILE=4096
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
