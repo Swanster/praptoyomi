@@ -13,10 +13,10 @@ export type Chapter = {
   url: string; sourceOrder: number;
 };
 export type ChapterPages = {
-  chapterId: number; mangaId: number; sourceId: string; pageCount: number;
+  chapterId: number; mangaId: number; pageCount: number;
   pages: string[];   // app-owned /api/chapter/{id}/page/{i}
 };
-export type LibraryEntry = { source_id: string; manga_id: number; added_at: string; };
+export type LibraryEntry = { source_id: string; manga_id: number; added_at: string; title?: string | null; thumbnailUrl?: string | null };
 export type Progress = {
   source_id: string; manga_id: number; chapter_id: number;
   last_page: number; page_count: number; is_completed: number; updated_at: string;
