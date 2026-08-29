@@ -34,13 +34,12 @@ services:
     container_name: komik-frontend
     depends_on:
       - backend
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-      - /app/.next
+    # No source volume mounts: the image bakes the production build
+    # (next build + next start) so first-visit route loads are <200ms
+    # instead of the 1-2s dev-mode cold-compile. To iterate on frontend
+    # code, run `docker compose up -d --build frontend`.
     ports:
       - "3000:3000"
     restart: unless-stopped
-
 volumes:
   suwayomi_data:
