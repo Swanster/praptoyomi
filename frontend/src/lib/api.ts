@@ -1,19 +1,18 @@
+import 'server-only';
 import { headers } from 'next/headers';
 import type {
   Source, Manga, Chapter, ChapterPages, LibraryEntry, Progress, CatalogSource,
 } from './types';
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  // Server Components run with no `window`; `fetch` there requires an absolute URL.
-  // Build it from the inbound request's Host header. The `/api/:path*` rewrite in
-  // next.config.mjs then forwards the request to the FastAPI backend.
-  let url = path;
-  if (typeof window === 'undefined') {
-    const h = headers();
-    const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000';
-    const proto = h.get('x-forwarded-proto') ?? 'http';
-    url = `${proto}://${host}${path}`;
-  }
+  // Server Components run with no `window`; `fetch` there requires an
+  // absolute URL. Build it from the inbound request's Host header. The
+  // `/api/:path*` rewrite in next.config.mjs then forwards the request
+  // to the FastAPI backend.
+  const h = await headers();
+  const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000';
+  const proto = h.get('x-forwarded-proto') ?? 'http';
+  const url = `${proto}://${host}${path}`;
   const r = await fetch(url, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
@@ -43,7 +42,7 @@ export const search = (id: string, q: string, page = 1) => {
   return http<MangaListResp>(`/api/sources/${encodeURIComponent(id)}/search?${u}`);
 };
 
-type MangaDetailResp = { fetchMangaAndChapters: { manga: Manga; chapters: { nodes: Chapter[] } } };
+type MangaDetailResp = { fetchMangaAndChapters: { manga: Manga; chapters: Chapter[] } };
 export const getManga = (id: number) => http<MangaDetailResp>(`/api/manga/${id}`);
 export const getChapterPages = (id: number) => http<ChapterPages>(`/api/chapter/${id}/pages`);
 

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImageItem } from './ImageItem';
 import { PageCounter } from './PageCounter';
-import { postProgress } from '@/lib/api';
+import { postProgressClient } from '@/lib/api.client';
 
 type Props = {
   sourceId: string;
@@ -43,7 +43,7 @@ export function WebtoonViewer({ sourceId, mangaId, chapterId, pages, pageCount }
     const t = setTimeout(() => {
       if (lastSentRef.current === current) return;
       lastSentRef.current = current;
-      postProgress({
+      postProgressClient({
         source_id: sourceId, manga_id: mangaId, chapter_id: chapterId,
         page: current, total: pageCount,
       }).catch(() => {});
@@ -55,7 +55,7 @@ export function WebtoonViewer({ sourceId, mangaId, chapterId, pages, pageCount }
   useEffect(() => {
     const handler = () => {
       if (document.visibilityState === 'hidden' && current > 0) {
-        postProgress({
+        postProgressClient({
           source_id: sourceId, manga_id: mangaId, chapter_id: chapterId,
           page: current, total: pageCount,
         }).catch(() => {});
