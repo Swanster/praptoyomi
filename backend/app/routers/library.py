@@ -11,8 +11,11 @@ router = APIRouter(prefix="/library", tags=["library"])
 
 
 @router.get("")
-async def get_library() -> list[dict]:
-    return await lib.list_library()
+async def get_library(
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> list[dict]:
+    return await lib.list_library(suwayomi=suwayomi, cache=cache)
 
 
 @router.post("/{source_id}/{manga_id}", status_code=201)

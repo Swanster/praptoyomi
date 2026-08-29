@@ -62,3 +62,27 @@ async def test_remove_calls_updateManga_inLibrary_false():
     async with get_db() as conn:
         row = (await (await conn.execute("SELECT * FROM library_manga WHERE source_id='a:en' AND manga_id=1")).fetchone())
     assert row is None
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_get_library_returns_enriched_shape():
+    respx.post(SUW).mock(return_value=Response(200, json={
+        "data": {
+            "updateManga": {"manga": {"id": 1, "inLibrary": True}},
+            "fetchMangaAndChapters": {"manga": {
+                "id": 1, "title": "Solo Leveling", "thumbnailUrl": "/t/1",
+                "sourceId": "a:en",
+            }},
+        }
+    }))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        await ac.post("/api/library/a:en/1")
+        r = await ac.get("/api/library")
+        assert r.status_code == 200
+        rows = r.json()
+    assert len(rows) == 1
+    assert rows[0]["source_id"] == "a:en"
+    assert rows[0]["manga_id"] == 1
+    assert rows[0]["title"] == "Solo Leveling"
+    assert rows[0]["thumbnailUrl"] == "/t/1"
