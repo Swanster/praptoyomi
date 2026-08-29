@@ -6,6 +6,12 @@ services:
       - "4567:4567"
     environment:
       - SUWAYOMI_WEBUI_ENABLED=false
+      # Suwayomi's startup script hardcodes the java invocation and
+      # does NOT read JAVA_OPTS. The standard JVM-recognised env var
+      # JDK_JAVA_OPTIONS is picked up automatically by the JVM and
+      # takes effect without touching the startup script. This caps
+      # the heap at 768 MB so Suwayomi fits on a 2 GB NUC with swap.
+      - JDK_JAVA_OPTIONS=-Xmx768m
     volumes:
       - suwayomi_data:/data
     restart: unless-stopped
@@ -25,8 +31,15 @@ services:
       - PROXY_ALLOWED_HOSTS=["cdn.mangadex.org","uploads.mangadex.org","komiku.id","komikcast.id","komikstation.com"]
     volumes:
       - ./data:/data
-    expose:
-      - "8000"   # not published to host; reached via the compose network
+    # Publish 8000 to the host so cloudflared (running on the host)
+    # can reach the backend at http://localhost:8000. The Cloudflare
+    # Tunnel then exposes this over HTTPS to the public internet.
+    # When the frontend was a local container, Next.js proxied the
+    # /api calls to backend:8000 on the docker network, so we never
+    # needed 8000 on the host. Now that the frontend lives on
+    # Cloudflare Pages, the tunnel must reach the backend directly.
+    ports:
+      - "8000:8000"
     restart: unless-stopped
 
 # Frontend was here. It has moved to Cloudflare Pages (see
