@@ -53,3 +53,67 @@ async def test_list_returns_all_rows(db_path):
     await lib.add_to_library("a:en", 2, sw)
     rows = await lib.list_library()
     assert {(r["source_id"], r["manga_id"]) for r in rows} == {("a:en", 1), ("a:en", 2)}
+
+
+class _FakeSuwayomiWithManga:
+    def __init__(self, by_id: dict[int, dict]):
+        self._by_id = by_id
+        self.calls: list[int] = []
+
+    async def fetch_manga_and_chapters(self, manga_id: int) -> dict:
+        self.calls.append(manga_id)
+        m = self._by_id[manga_id]
+        return {"fetchMangaAndChapters": {"manga": {
+            "id": manga_id, "title": m["title"], "thumbnailUrl": m["thumbnail_url"],
+            "sourceId": "a:en",
+        }}}
+
+    async def set_in_library(self, manga_id, in_library):
+        return {"updateManga": {"manga": {"id": manga_id, "inLibrary": in_library}}}
+
+
+@pytest.mark.asyncio
+async def test_list_library_enriches_with_title_and_thumb(db_path):
+    from app.services.cache import TTLCacheWrapper
+    sw = _FakeSuwayomiWithManga({1: {"title": "Solo Leveling", "thumbnail_url": "/thumb/1.png"}})
+    await lib.add_to_library("a:en", 1, sw)
+    rows = await lib.list_library(suwayomi=sw, cache=TTLCacheWrapper())
+    assert len(rows) == 1
+    assert rows[0]["source_id"] == "a:en"
+    assert rows[0]["manga_id"] == 1
+    assert rows[0]["title"] == "Solo Leveling"
+    assert rows[0]["thumbnailUrl"] == "/thumb/1.png"
+
+
+@pytest.mark.asyncio
+async def test_list_library_swallows_suwayomi_errors_per_row(db_path):
+    from app.services.cache import TTLCacheWrapper
+    class _Partial:
+        async def fetch_manga_and_chapters(self, manga_id):
+            if manga_id == 1:
+                raise RuntimeError("boom")
+            return {"fetchMangaAndChapters": {"manga": {
+                "id": manga_id, "title": "OK", "thumbnailUrl": "/t/2",
+                "sourceId": "a:en",
+            }}}
+        async def set_in_library(self, manga_id, in_library):
+            return {"updateManga": {"manga": {"id": manga_id, "inLibrary": in_library}}}
+    sw = _Partial()
+    await lib.add_to_library("a:en", 1, sw)
+    await lib.add_to_library("a:en", 2, sw)
+    rows = await lib.list_library(suwayomi=sw, cache=TTLCacheWrapper())
+    by_mid = {r["manga_id"]: r for r in rows}
+    assert by_mid[1]["title"] is None and by_mid[1]["thumbnailUrl"] is None
+    assert by_mid[2]["title"] == "OK" and by_mid[2]["thumbnailUrl"] == "/t/2"
+
+
+@pytest.mark.asyncio
+async def test_list_library_uses_cache_for_repeat_calls(db_path):
+    from app.services.cache import TTLCacheWrapper
+    sw = _FakeSuwayomiWithManga({1: {"title": "A", "thumbnail_url": "/1"}})
+    await lib.add_to_library("a:en", 1, sw)
+    cache = TTLCacheWrapper()
+    await lib.list_library(suwayomi=sw, cache=cache)
+    calls_after_first = list(sw.calls)
+    await lib.list_library(suwayomi=sw, cache=cache)
+    assert sw.calls == calls_after_first
