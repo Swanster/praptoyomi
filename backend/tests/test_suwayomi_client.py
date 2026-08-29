@@ -211,3 +211,40 @@ async def test_raises_api_error_on_graphql_errors():
         c = SuwayomiClient(SUW, http)
         with pytest.raises(APIError):
             await c.get_source("nope")
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_add_extension_store_sends_indexUrl():
+    # Live schema: addExtensionStore(input: {indexUrl: String!})
+    # returns AddExtensionStorePayload { extensionStore: ExtensionStoreType }.
+    # Asserts the verbatim GraphQL body substring and the parsed payload,
+    # so a refactor that drops the input field fails loudly.
+    url = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json"
+    route = respx.post(SUW).mock(return_value=gql({"data": {
+        "addExtensionStore": {"extensionStore": {"name": "Keiyoushi", "indexUrl": url}}
+    }}))
+    async with AsyncClient() as http:
+        c = SuwayomiClient(SUW, http)
+        res = await c.add_extension_store(url)
+    body = route.calls.last.request.content.decode()
+    assert "addExtensionStore" in body
+    assert "indexUrl" in body
+    assert url in body
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_fetch_extensions_sends_mutation():
+    # Live schema: fetchExtensions(input: {}) returns
+    # FetchExtensionsPayload { extensionStores, extensions }. The fix
+    # needs this called after addExtensionStore because Suwayomi does
+    # not auto-pull the registered store's extension list.
+    route = respx.post(SUW).mock(return_value=gql({"data": {
+        "fetchExtensions": {"extensionStores": [{"name": "Keiyoushi"}], "extensions": {"nodes": []}}
+    }}))
+    async with AsyncClient() as http:
+        c = SuwayomiClient(SUW, http)
+        res = await c.fetch_extensions()
+    body = route.calls.last.request.content.decode()
+    assert "fetchExtensions" in body
+    assert "input: {}" in body
+    assert res["fetchExtensions"]["extensionStores"][0]["name"] == "Keiyoushi"

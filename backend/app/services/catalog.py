@@ -17,8 +17,19 @@ def map_content_warning(raw: str | None) -> str:
 
 
 async def sync_keiyoushi_catalog(
-    db_path: str, index_url: str, http: httpx.AsyncClient
+    db_path: str, index_url: str, http: httpx.AsyncClient,
+    suwayomi: "SuwayomiClient | None" = None,
 ) -> int:
+    """Fetch the keiyoushi `index.json`, persist extensions and sources to the
+    local SQLite, and — when a SuwayomiClient is provided — register the
+    index as an extension store on the running Suwayomi instance.
+
+    Registration is what makes /api/extensions/{pkg}/install work end-to-end.
+    The Browse UI reads the local SQLite, so the catalog appears populated
+    even before Suwayomi knows about the repo, but every Install click would
+    otherwise hit Suwayomi with an unknown id and `updateExtension` would
+    return `{extension: null}` (the symptom this fix targets).
+    """
     r = await http.get(index_url)
     r.raise_for_status()
     body = r.json()
@@ -83,4 +94,24 @@ async def sync_keiyoushi_catalog(
                     ),
                 )
         await conn.commit()
+
+    # Register the keiyoushi index as an extension store on Suwayomi so
+    # subsequent /api/extensions/{pkg}/install calls resolve a real
+    # extension id (otherwise Suwayomi returns `{extension: null}`).
+    # addExtensionStore is idempotent on the upstream; safe on every sync.
+    if suwayomi is not None:
+        try:
+            await suwayomi.add_extension_store(index_url)
+            # Suwayomi does not auto-pull the list; force a fetch so the
+            # next /api/extensions/{pkg}/install resolves a real id.
+            await suwayomi.fetch_extensions()
+        except Exception as e:
+            # Don't fail a successful local sync because of a transient
+            # upstream hiccup. Caller (router) still returns count; the
+            # next /api/catalog/sync will retry the registration.
+            import logging
+            logging.getLogger(__name__).warning(
+                "addExtensionStore/fetch failed for %s: %s", index_url, e
+            )
+
     return len(extensions)

@@ -11,8 +11,8 @@ from app.routers import (
     health, sources, manga, chapter, page as page_router,
     library, progress,
     settings as settings_router, extensions, catalog, proxy,
+    manga_thumbnail,
 )
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -50,3 +50,4 @@ app.include_router(settings_router.router, prefix="/api")
 app.include_router(extensions.router, prefix="/api")
 app.include_router(catalog.router, prefix="/api")
 app.include_router(proxy.router, prefix="/api")
+app.include_router(manga_thumbnail.router, prefix="/api")

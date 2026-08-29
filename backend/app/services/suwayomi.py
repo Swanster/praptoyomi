@@ -106,11 +106,13 @@ class SuwayomiClient:
         # Returns the raw Suwayomi response untouched. Each `pages[i]` is
         # a Suwayomi-relative path; the chapter ROUTER (not this client)
         # rewrites them to app-owned /api/chapter/.../page/i URLs.
+        # `ChapterType` has no `sourceId` field (verified against live
+        # __schema); the read page already has the sourceId from its URL.
         q = """
         mutation($input: FetchChapterPagesInput!) {
           fetchChapterPages(input: $input) {
             pages
-            chapter { id mangaId sourceId pageCount }
+            chapter { id mangaId pageCount }
           }
         }
         """
@@ -184,5 +186,36 @@ class SuwayomiClient:
             extension {{ pkgName isInstalled hasUpdate }}
           }}
         }}
+        """
+        return await self._exec(q)
+
+    async def add_extension_store(self, index_url: str) -> dict:
+        # Live schema (Suwayomi v2.x): addExtensionStore(input: {indexUrl})
+        # returns AddExtensionStorePayload { extensionStore: ExtensionStoreType }.
+        # Idempotent at the upstream: Suwayomi returns the existing store
+        # when the same indexUrl is registered again.
+        q = f"""
+        mutation {{
+          addExtensionStore(input: {{indexUrl: "{index_url}"}}) {{
+            extensionStore {{ name indexUrl }}
+          }}
+        }}
+        """
+        return await self._exec(q)
+
+    async def fetch_extensions(self) -> dict:
+        # After registering a store, Suwayomi does not auto-pull its
+        # extension list; the first install attempt would still see
+        # `{extension: null}` until something calls fetchExtensions. Live
+        # schema: fetchExtensions(input: {}) returns
+        # FetchExtensionsPayload { extensionStores: [ExtensionStoreType!]!,
+        # extensions: [ExtensionType!]! } — plain lists, NOT connections.
+        q = """
+        mutation {
+          fetchExtensions(input: {}) {
+            extensionStores { name }
+            extensions { pkgName }
+          }
+        }
         """
         return await self._exec(q)

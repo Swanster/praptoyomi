@@ -3,8 +3,9 @@ from fastapi import APIRouter, Depends
 import httpx
 
 from app import config
-from app.deps import http_dep
+from app.deps import http_dep, suwayomi_dep
 from app.services import catalog as cat
+from app.services.suwayomi import SuwayomiClient
 from app.db.session import get_db
 
 
@@ -13,8 +14,13 @@ CATALOG_URL = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index
 
 
 @router.post("/sync")
-async def sync_catalog(http: httpx.AsyncClient = Depends(http_dep)) -> dict:
-    n = await cat.sync_keiyoushi_catalog(config.settings.db_path, CATALOG_URL, http)
+async def sync_catalog(
+    http: httpx.AsyncClient = Depends(http_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
+) -> dict:
+    n = await cat.sync_keiyoushi_catalog(
+        config.settings.db_path, CATALOG_URL, http, suwayomi=suwayomi
+    )
     return {"synced": n}
 
 

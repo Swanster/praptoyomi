@@ -25,7 +25,9 @@ MAX_IMAGE_BYTES = 50 * 1024 * 1024
 async def fetch_and_rewrite(chapter_id: int, suwayomi: SuwayomiClient) -> dict:
     """Call fetchChapterPages; rewrite each Suwayomi-relative path to an
     app-owned URL; remember the originals in _paths so stream_page_image
-    can resolve them later."""
+    can resolve them later. The read page already has the sourceId from
+    its URL params, so we don't include it in the response (and
+    `ChapterType` in Suwayomi v2.x has no `sourceId` field anyway)."""
     data = await suwayomi.fetch_chapter_pages(chapter_id)
     payload = data.get("fetchChapterPages") or {}
     raw_pages: list[str] = payload.get("pages") or []
@@ -39,11 +41,9 @@ async def fetch_and_rewrite(chapter_id: int, suwayomi: SuwayomiClient) -> dict:
     return {
         "chapter_id": chapter_id,
         "manga_id": ch.get("mangaId"),
-        "source_id": ch.get("sourceId"),
         "page_count": ch.get("pageCount") or len(raw_pages),
         "pages": pages_out,
     }
-
 
 def clear_chapter_cache(chapter_id: int) -> None:
     for k in list(_paths.keys()):

@@ -15,6 +15,21 @@ async def startup() -> None:
     global _http, _cache
     _http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0))
     _cache = TTLCacheWrapper()
+    # Best-effort: register the keiyoushi extension store on Suwayomi and
+    # pull its extension list so the Browse -> Install path is hot on
+    # first click. A failure here is non-fatal — the next
+    # POST /api/catalog/sync retries registration, and the user can
+    # install from Browse once it succeeds.
+    import logging
+    from app.config import settings
+    suw = SuwayomiClient(settings.suwayomi_api_url, _http)
+    try:
+        await suw.add_extension_store(
+            "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json"
+        )
+        await suw.fetch_extensions()
+    except Exception as e:
+        logging.getLogger(__name__).warning("startup: extension store init failed: %s", e)
 
 
 async def shutdown() -> None:

@@ -31,9 +31,10 @@ async def test_fetch_and_rewrite_returns_app_owned_paths():
         out = await fetch_and_rewrite(9, c)
     assert out["chapter_id"] == 9
     assert out["manga_id"] == 1
-    assert out["source_id"] == "a:en"
+    # sourceId was dropped from the response: the read page already has
+    # it from its URL, and `ChapterType` in Suwayomi v2.x has no such field.
+    assert "source_id" not in out
     assert out["page_count"] == 2
-    # All paths are APP-OWNED, not Suwayomi.
     assert out["pages"] == ["/api/chapter/9/page/0", "/api/chapter/9/page/1"]
     # The original Suwayomi paths are stored for the stream endpoint.
     assert _paths[(9, 0)] == "/api/v1/manga/1/chapter/2/page/0?referer=https://komiku"
@@ -71,7 +72,7 @@ async def test_stream_page_image_proxies_to_suwayomi(monkeypatch):
 @pytest.mark.asyncio
 @respx.mock
 async def test_stream_page_image_404_for_unknown_index():
-    respx.post(SUW).mock(return_value=gql({"data": {"fetchChapterPages": {"pages": [], "chapter": {"id": 999, "mangaId": 0, "sourceId": "", "pageCount": 0}}}}))
+    respx.post(SUW).mock(return_value=gql({"data": {"fetchChapterPages": {"pages": [], "chapter": {"id": 999, "mangaId": 0, "pageCount": 0}}}}))
     from app.errors import APIError
     async with AsyncClient(follow_redirects=False) as http:
         c = SuwayomiClient(SUW, http)
