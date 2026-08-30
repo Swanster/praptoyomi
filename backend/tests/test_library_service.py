@@ -51,7 +51,7 @@ async def test_list_returns_all_rows(db_path):
     sw = FakeSuwayomi()
     await lib.add_to_library("a:en", 1, sw)
     await lib.add_to_library("a:en", 2, sw)
-    rows = await lib.list_library()
+    rows = await lib.list_library(user_id=1)
     assert {(r["source_id"], r["manga_id"]) for r in rows} == {("a:en", 1), ("a:en", 2)}
 
 
@@ -77,7 +77,7 @@ async def test_list_library_enriches_with_title_and_thumb(db_path):
     from app.services.cache import TTLCacheWrapper
     sw = _FakeSuwayomiWithManga({1: {"title": "Solo Leveling", "thumbnail_url": "/thumb/1.png"}})
     await lib.add_to_library("a:en", 1, sw)
-    rows = await lib.list_library(suwayomi=sw, cache=TTLCacheWrapper())
+    rows = await lib.list_library(user_id=1, suwayomi=sw, cache=TTLCacheWrapper())
     assert len(rows) == 1
     assert rows[0]["source_id"] == "a:en"
     assert rows[0]["manga_id"] == 1
@@ -101,7 +101,7 @@ async def test_list_library_swallows_suwayomi_errors_per_row(db_path):
     sw = _Partial()
     await lib.add_to_library("a:en", 1, sw)
     await lib.add_to_library("a:en", 2, sw)
-    rows = await lib.list_library(suwayomi=sw, cache=TTLCacheWrapper())
+    rows = await lib.list_library(user_id=1, suwayomi=sw, cache=TTLCacheWrapper())
     by_mid = {r["manga_id"]: r for r in rows}
     assert by_mid[1]["title"] is None and by_mid[1]["thumbnailUrl"] is None
     assert by_mid[2]["title"] == "OK" and by_mid[2]["thumbnailUrl"] == "/t/2"
@@ -113,7 +113,7 @@ async def test_list_library_uses_cache_for_repeat_calls(db_path):
     sw = _FakeSuwayomiWithManga({1: {"title": "A", "thumbnail_url": "/1"}})
     await lib.add_to_library("a:en", 1, sw)
     cache = TTLCacheWrapper()
-    await lib.list_library(suwayomi=sw, cache=cache)
+    await lib.list_library(user_id=1, suwayomi=sw, cache=cache)
     calls_after_first = list(sw.calls)
-    await lib.list_library(suwayomi=sw, cache=cache)
+    await lib.list_library(user_id=1, suwayomi=sw, cache=cache)
     assert sw.calls == calls_after_first

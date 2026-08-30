@@ -1,0 +1,118 @@
+import pytest
+import uuid
+
+import pytest_asyncio
+from httpx import AsyncClient, ASGITransport
+
+from app.main import app
+from app.db.session import init_db
+
+PASSWORD = "TestPass123!"
+
+
+def _unique_username() -> str:
+    return f"testuser_{uuid.uuid4().hex[:8]}"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _setup_db(db_path):
+    """Use the db_path fixture from conftest.py to set up a fresh test DB per test."""
+    yield
+
+
+@pytest.mark.asyncio
+async def test_register_happy_path(db_path):
+    """POST /api/auth/register — creates a user, returns 200 with ok/username, sets session_token cookie."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        username = _unique_username()
+        r = await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
+        assert r.status_code == 200
+        data = r.json()
+        assert data.get("ok") is True
+        assert data.get("username") == username
+        assert "session_token" in r.cookies
+
+
+@pytest.mark.asyncio
+async def test_register_duplicate_username(db_path):
+    """POST /api/auth/register — registering an existing username returns 409."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        username = _unique_username()
+        await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
+        r = await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
+        assert r.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_login_happy_path(db_path):
+    """POST /api/auth/login — valid credentials return 200 with token cookie (HttpOnly)."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        username = _unique_username()
+        await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
+        r = await ac.post("/api/auth/login", json={"username": username, "password": PASSWORD})
+        assert r.status_code == 200
+        cookie_header = r.headers.get("set-cookie", "")
+        assert "session_token" in cookie_header
+        assert "HttpOnly" in cookie_header
+
+
+@pytest.mark.asyncio
+async def test_login_wrong_password(db_path):
+    """POST /api/auth/login — wrong password returns 401."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        username = _unique_username()
+        await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
+        r = await ac.post("/api/auth/login", json={"username": username, "password": "wrong"})
+        assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_login_nonexistent_user(db_path):
+    """POST /api/auth/login — nonexistent username returns 401."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        r = await ac.post("/api/auth/login", json={"username": _unique_username(), "password": PASSWORD})
+        assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_me_authenticated(db_path):
+    """GET /api/auth/me — with valid session_token cookie returns 200 and user info."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        username = _unique_username()
+        reg = await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
+        token = reg.cookies.get("session_token")
+        r = await ac.get("/api/auth/me", headers={"Cookie": f"session_token={token}"})
+        assert r.status_code == 200
+        data = r.json()
+        assert data["username"] == username
+        assert data["id"] is not None
+
+
+@pytest.mark.asyncio
+async def test_me_unauthenticated(db_path):
+    """GET /api/auth/me — without session_token cookie returns 401."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        r = await ac.get("/api/auth/me")
+        assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_logout_authenticated(db_path):
+    """POST /api/auth/logout — clears the session_token cookie and returns 200."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        username = _unique_username()
+        reg = await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
+        token = reg.cookies.get("session_token")
+        r = await ac.post("/api/auth/logout", headers={"Cookie": f"session_token={token}"})
+        assert r.status_code == 200
+        # After logout, /me should be unauthenticated
+        me = await ac.get("/api/auth/me", headers={"Cookie": f"session_token={token}"})
+        assert me.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_protected_library_unauthenticated(db_path):
+    """GET /api/library — returns 401 when no session_token cookie is present."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        r = await ac.get("/api/library")
+        assert r.status_code == 401

@@ -12,6 +12,7 @@ from app.routers import (
     library, progress,
     settings as settings_router, extensions, catalog, proxy,
     manga_thumbnail,
+    auth,
 )
 
 @asynccontextmanager
@@ -51,3 +52,4 @@ app.include_router(extensions.router, prefix="/api")
 app.include_router(catalog.router, prefix="/api")
 app.include_router(proxy.router, prefix="/api")
 app.include_router(manga_thumbnail.router, prefix="/api")
+app.include_router(auth.router, prefix="/api")

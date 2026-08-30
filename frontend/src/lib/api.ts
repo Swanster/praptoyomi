@@ -76,3 +76,23 @@ export const browseCatalog = (p: { q?: string; language?: string; nsfw?: boolean
   return http<CatalogSource[]>(`/api/catalog/browse?${u}`);
 };
 export const syncCatalog = () => http<{ synced: number }>('/api/catalog/sync', { method: 'POST' });
+
+export const register = (username: string, password: string) =>
+  http<{ ok: boolean; username: string }>('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+
+export const login = (username: string, password: string) =>
+  http<{ ok: boolean; username: string }>('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+
+export const logout = () =>
+  http<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+
+export const getMe = () =>
+  http<{ id: number; username: string; created_at: string }>('/api/auth/me');

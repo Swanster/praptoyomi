@@ -1,7 +1,7 @@
 from __future__ import annotations
 from fastapi import APIRouter, Depends, Query
 
-from app.deps import cache_dep, suwayomi_dep
+from app.deps import cache_dep, suwayomi_dep, get_current_user
 from app.services.cache import TTLCacheWrapper
 from app.services.suwayomi import SuwayomiClient
 from app.services import settings as settings_svc
@@ -14,10 +14,11 @@ router = APIRouter(prefix="/sources", tags=["sources"])
 async def list_sources(
     lang: str | None = Query(default=None),
     nsfw: bool | None = Query(default=None),
+    current_user: dict = Depends(get_current_user),
     cache: TTLCacheWrapper = Depends(cache_dep),
     suwayomi: SuwayomiClient = Depends(suwayomi_dep),
 ) -> dict:
-    nsfw_setting = (await settings_svc.get_setting("nsfw_enabled")) == "1"
+    nsfw_setting = (await settings_svc.get_setting("nsfw_enabled", user_id=current_user["id"])) == "1"
     effective_nsfw = nsfw if nsfw is not None else nsfw_setting
     lang_list = [s.strip() for s in lang.split(",")] if lang else None
     key = cache.make_key("sources", {"lang": lang_list, "nsfw": effective_nsfw})

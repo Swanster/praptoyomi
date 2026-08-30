@@ -1,6 +1,8 @@
 from __future__ import annotations
 import httpx
-from fastapi import Depends
+from fastapi import Depends, Request, HTTPException
+
+from app.db.session import get_db
 
 from app import config
 from app.services.suwayomi import SuwayomiClient
@@ -51,3 +53,25 @@ def cache_dep() -> TTLCacheWrapper:
 
 def suwayomi_dep(http: httpx.AsyncClient = Depends(http_dep)) -> SuwayomiClient:
     return SuwayomiClient(config.settings.suwayomi_api_url, http)
+
+
+async def get_current_user(request: Request) -> dict:
+    """Resolve the logged-in user from the session_token cookie.
+
+    Raises 401 if no cookie, unknown token, or expired session.
+    Returns {"id": int, "username": str}.
+    """
+    token = request.cookies.get("session_token")
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    async with get_db() as conn:
+        cur = await conn.execute(
+            "SELECT s.user_id AS id, u.username AS username "
+            "FROM sessions s JOIN users u ON s.user_id = u.id "
+            "WHERE s.token = ? AND s.expires_at > datetime('now')",
+            (token,),
+        )
+        row = await cur.fetchone()
+    if row is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return {"id": row["id"], "username": row["username"]}
