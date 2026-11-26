@@ -116,3 +116,26 @@ async def test_protected_library_unauthenticated(db_path):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         r = await ac.get("/api/library")
         assert r.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_expired_session_same_utc_day_rejected(db_path):
+    """Session expired earlier on the same UTC calendar day must return 401."""
+    from datetime import datetime, timedelta, timezone
+    from app.db.session import get_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        username = _unique_username()
+        reg = await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
+        token = reg.cookies.get("session_token")
+        past_iso = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+        async with get_db() as conn:
+            await conn.execute(
+                "UPDATE sessions SET expires_at = ? WHERE token = ?",
+                (past_iso, token),
+            )
+            await conn.commit()
+        me = await ac.get("/api/auth/me", headers={"Cookie": f"session_token={token}"})
+        assert me.status_code == 401
+        lib = await ac.get("/api/library", headers={"Cookie": f"session_token={token}"})
+        assert lib.status_code == 401

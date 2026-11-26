@@ -1,8 +1,9 @@
 from __future__ import annotations
 import httpx
-from fastapi import Depends, Request, HTTPException
+from fastapi import Depends, Request
 
 from app.db.session import get_db
+from app.errors import APIError
 
 from app import config
 from app.services.suwayomi import SuwayomiClient
@@ -63,15 +64,15 @@ async def get_current_user(request: Request) -> dict:
     """
     token = request.cookies.get("session_token")
     if not token:
-        raise HTTPException(status_code=401, detail="Not authenticated")
+        raise APIError("not_authenticated", "Not authenticated", status_code=401)
     async with get_db() as conn:
         cur = await conn.execute(
             "SELECT s.user_id AS id, u.username AS username "
             "FROM sessions s JOIN users u ON s.user_id = u.id "
-            "WHERE s.token = ? AND s.expires_at > datetime('now')",
+            "WHERE s.token = ? AND datetime(s.expires_at) > datetime('now')",
             (token,),
         )
         row = await cur.fetchone()
     if row is None:
-        raise HTTPException(status_code=401, detail="Not authenticated")
+        raise APIError("not_authenticated", "Not authenticated", status_code=401)
     return {"id": row["id"], "username": row["username"]}
