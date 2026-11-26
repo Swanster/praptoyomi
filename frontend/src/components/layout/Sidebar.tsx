@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { BookOpen, Settings, Compass, Home, LogOut } from 'lucide-react';
 import { useUiStore } from '@/stores/ui';
+import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 const nav = [
   { href: '/', label: 'Home', icon: Home },

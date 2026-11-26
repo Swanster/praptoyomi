@@ -23,7 +23,7 @@ export const useAuth = create<AuthState>((set) => ({
     });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
-      throw new Error(j?.error?.message ?? `HTTP ${res.status}`);
+      throw new Error(j?.error?.message ?? j?.detail ?? `HTTP ${res.status}`);
     }
     await useAuth.getState().checkSession();
   },

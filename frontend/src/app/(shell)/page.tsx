@@ -1,15 +1,20 @@
-import Link from 'next/link';
-export const runtime = 'edge';
-import { listContinueReading, listLibrary } from '@/lib/api';
+'use client';
+import { useEffect, useState } from 'react';
+import { listContinueReading, listLibrary } from '@/lib/api.client';
 import { MangaCard } from '@/components/manga/MangaCard';
 import { Compass } from 'lucide-react';
-import type { Manga } from '@/lib/types';
+import Link from 'next/link';
+import type { LibraryEntry, Progress } from '@/lib/types';
 
-export default async function Home() {
-  let favs: Awaited<ReturnType<typeof listLibrary>> = [];
-  let items: Awaited<ReturnType<typeof listContinueReading>> = [];
-  try { favs = await listLibrary(); } catch { favs = []; }
-  try { items = await listContinueReading(20); } catch { items = []; }
+export default function Home() {
+  const [favs, setFavs] = useState<LibraryEntry[]>([]);
+  const [items, setItems] = useState<Progress[]>([]);
+  useEffect(() => {
+    (async () => {
+      try { setFavs(await listLibrary()); } catch { setFavs([]); }
+      try { setItems(await listContinueReading(20)); } catch { setItems([]); }
+    })();
+  }, []);
   return (
     <div className="p-6 space-y-6">
       <section>
@@ -30,13 +35,12 @@ export default async function Home() {
                   thumbnailUrl: f.thumbnailUrl ?? null,
                   sourceId: f.source_id,
                   inLibrary: true,
-                } as Manga}
+                } as { id: number; title: string; thumbnailUrl: string | null; sourceId: string; inLibrary: boolean }}
               />
             ))}
           </div>
         )}
       </section>
-
       <section>
         <h2 className="text-lg font-semibold mb-3">Continue Reading</h2>
         {items.length === 0 ? (
@@ -55,7 +59,6 @@ export default async function Home() {
           </ul>
         )}
       </section>
-
       <section><Link href="/sources" className="inline-flex items-center gap-1 underline"><Compass size={16} /> Browse sources</Link></section>
     </div>
   );

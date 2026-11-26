@@ -1,26 +1,39 @@
-import { popular, latest, search } from '@/lib/api';
-export const runtime = 'edge';
+'use client';
+import { useEffect, useState } from 'react';
+import { popular, latest, search } from '@/lib/api.client';
 import { MangaCard } from '@/components/manga/MangaCard';
 import Link from 'next/link';
+import type { Manga } from '@/lib/types';
 
-export default async function SourcePage({ params, searchParams }: {
+export default function SourcePage({ params, searchParams }: {
   params: { source_id: string };
   searchParams: { tab?: 'popular'|'latest'|'search'; q?: string; page?: string };
 }) {
+  const [mangas, setMangas] = useState<Manga[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const sid = decodeURIComponent(params.source_id);
+      const tab = searchParams.tab ?? 'popular';
+      const page = Number(searchParams.page ?? '1');
+      try {
+        let data: any;
+        if (tab === 'search') data = await search(sid, searchParams.q ?? '', page);
+        else if (tab === 'latest') data = await latest(sid, page);
+        else data = await popular(sid, page);
+        if (!cancelled) setMangas(data.fetchSourceManga.mangas);
+      } catch {
+        if (!cancelled) setMangas([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [params.source_id, searchParams]);
   const sid = decodeURIComponent(params.source_id);
-  const tab = searchParams.tab ?? 'popular';
-  const page = Number(searchParams.page ?? '1');
-  const data = tab === 'search'
-    ? await search(sid, searchParams.q ?? '', page)
-    : tab === 'latest'
-      ? await latest(sid, page)
-      : await popular(sid, page);
-  const mangas = data.fetchSourceManga.mangas;
   return (
     <div className="p-6 space-y-4">
       <div className="flex items-center gap-3 text-sm">
-        <Link href={`/sources/${encodeURIComponent(sid)}?tab=popular`} className={tab === 'popular' ? 'underline' : ''}>Popular</Link>
-        <Link href={`/sources/${encodeURIComponent(sid)}?tab=latest`} className={tab === 'latest' ? 'underline' : ''}>Latest</Link>
+        <Link href={`/sources/${encodeURIComponent(sid)}?tab=popular`} className={searchParams.tab === 'popular' ? 'underline' : ''}>Popular</Link>
+        <Link href={`/sources/${encodeURIComponent(sid)}?tab=latest`} className={searchParams.tab === 'latest' ? 'underline' : ''}>Latest</Link>
         <form action={`/sources/${encodeURIComponent(sid)}`} className="ml-auto flex gap-1">
           <input type="hidden" name="tab" value="search" />
           <input name="q" defaultValue={searchParams.q ?? ''} placeholder="Search…"

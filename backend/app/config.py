@@ -1,6 +1,9 @@
 from __future__ import annotations
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+import json
+from typing import Annotated
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -14,10 +17,24 @@ class Settings(BaseSettings):
     suwayomi_page_base_url: str = Field(
         default="http://suwayomi:4567", alias="SUWAYOMI_PAGE_BASE_URL"
     )
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
-    proxy_allowed_hosts: list[str] = Field(default_factory=list)
+    # NoDecode: take the raw .env string so the validators below can accept
+    # both JSON lists (["a","b"]) and comma-separated values (a,b).
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:3000"]
+    )
+    proxy_allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=list)
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     session_ttl_days: int = Field(default=30, alias="KOMIK_SESSION_TTL_DAYS")
+
+    @field_validator("cors_origins", "proxy_allowed_hosts", mode="before")
+    @classmethod
+    def _parse_str_list(cls, v: object) -> object:
+        if isinstance(v, str):
+            v = v.strip()
+            if v.startswith("["):
+                return json.loads(v)
+            return [item.strip() for item in v.split(",") if item.strip()]
+        return v
 
 
 settings = Settings()

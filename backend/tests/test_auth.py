@@ -123,7 +123,8 @@ async def test_protected_library_unauthenticated(db_path):
 
 @pytest.mark.asyncio
 async def test_expired_session_same_utc_day_rejected(db_path):
-    """Session expired earlier on the same UTC calendar day must return 401."""
+    """Session expired earlier on the same UTC calendar day must return 401 and be purged on login."""
+    import re
     from datetime import datetime, timedelta, timezone
     from app.db.session import get_db
 
@@ -131,17 +132,29 @@ async def test_expired_session_same_utc_day_rejected(db_path):
         username = _unique_username()
         reg = await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
         token = reg.cookies.get("session_token")
-        past_iso = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
         async with get_db() as conn:
+            cur = await conn.execute("SELECT expires_at FROM sessions WHERE token = ?", (token,))
+            row = await cur.fetchone()
+            assert row is not None
+            assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", row["expires_at"])
+
+            past_iso = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
             await conn.execute(
                 "UPDATE sessions SET expires_at = ? WHERE token = ?",
                 (past_iso, token),
             )
             await conn.commit()
+
         me = await ac.get("/api/auth/me", headers={"Cookie": f"session_token={token}"})
         assert me.status_code == 401
         lib = await ac.get("/api/library", headers={"Cookie": f"session_token={token}"})
         assert lib.status_code == 401
+
+        login_resp = await ac.post("/api/auth/login", json={"username": username, "password": PASSWORD})
+        assert login_resp.status_code == 200
+        async with get_db() as conn:
+            cur = await conn.execute("SELECT 1 FROM sessions WHERE token = ?", (token,))
+            assert await cur.fetchone() is None
 
 
 @pytest.mark.asyncio

@@ -6,7 +6,7 @@ os.environ.setdefault("KOMIK_DB_PATH", ":memory:")
 
 from app.db.session import init_db, get_db  # noqa: E402
 from app.deps import startup, shutdown  # noqa: E402
-from passlib.hash import bcrypt  # noqa: E402
+import bcrypt  # noqa: E402
 
 
 @pytest_asyncio.fixture
@@ -26,7 +26,7 @@ async def db_path(tmp_path):
     async with get_db() as conn:
         await conn.execute(
             "INSERT OR IGNORE INTO users (id, username, password_hash) VALUES (1, ?, ?)",
-            ("test", bcrypt.hash("test1234")),
+            ("test", bcrypt.hashpw(b"test1234", bcrypt.gensalt()).decode("ascii")),
         )
         await conn.commit()
     try:

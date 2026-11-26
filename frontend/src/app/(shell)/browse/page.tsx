@@ -10,16 +10,20 @@ export default function BrowsePage({ searchParams }: { searchParams: { q?: strin
 
   useEffect(() => {
     let cancelled = false;
+    setError('');
     (async () => {
       try {
         const data = await browseCatalog({ q: searchParams.q, language: searchParams.language });
         if (!cancelled) setSources(data);
-      } catch {
-        if (!cancelled) setSources([]);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load catalog');
+          setSources([]);
+        }
       }
     })();
     return () => { cancelled = true; };
-  }, [searchParams]);
+  }, [searchParams.q, searchParams.language]);
 
   async function handleSync() {
     setError('');
