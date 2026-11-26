@@ -41,6 +41,7 @@ async def test_register_duplicate_username(db_path):
         await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
         r = await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
         assert r.status_code == 409
+        assert r.json()["error"]["code"] == "username_taken"
 
 
 @pytest.mark.asyncio
@@ -64,6 +65,7 @@ async def test_login_wrong_password(db_path):
         await ac.post("/api/auth/register", json={"username": username, "password": PASSWORD})
         r = await ac.post("/api/auth/login", json={"username": username, "password": "wrong"})
         assert r.status_code == 401
+        assert r.json()["error"]["code"] == "invalid_credentials"
 
 
 @pytest.mark.asyncio
@@ -94,6 +96,7 @@ async def test_me_unauthenticated(db_path):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         r = await ac.get("/api/auth/me")
         assert r.status_code == 401
+        assert r.json()["error"]["code"] == "not_authenticated"
 
 
 @pytest.mark.asyncio
@@ -139,3 +142,17 @@ async def test_expired_session_same_utc_day_rejected(db_path):
         assert me.status_code == 401
         lib = await ac.get("/api/library", headers={"Cookie": f"session_token={token}"})
         assert lib.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_register_and_login_password_over_72_bytes(db_path):
+    """Passwords longer than 72 bytes must not crash bcrypt>=5.0."""
+    long_pw = "a" * 80
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        username = _unique_username()
+        reg = await ac.post("/api/auth/register", json={"username": username, "password": long_pw})
+        assert reg.status_code == 200
+        log = await ac.post("/api/auth/login", json={"username": username, "password": long_pw})
+        assert log.status_code == 200
+        bad = await ac.post("/api/auth/login", json={"username": username, "password": ("a" * 71) + "b"})
+        assert bad.status_code == 401
