@@ -1,28 +1,56 @@
-import { browseCatalog, installExtension, syncCatalog } from '@/lib/api';
-export const runtime = 'edge';
-import { revalidatePath } from 'next/cache';
+'use client';
+import { useEffect, useState } from 'react';
+import { browseCatalog, installExtension, syncCatalog } from '@/lib/api.client';
+import type { CatalogSource } from '@/lib/types';
 
-export default async function BrowsePage({ searchParams }: { searchParams: { q?: string; language?: string } }) {
-  let sources: Awaited<ReturnType<typeof browseCatalog>> = [];
-  try { sources = await browseCatalog({ q: searchParams.q, language: searchParams.language }); } catch { sources = []; }
+export default function BrowsePage({ searchParams }: { searchParams: { q?: string; language?: string } }) {
+  const [sources, setSources] = useState<CatalogSource[]>([]);
+  const [error, setError] = useState('');
+  const [installingPkg, setInstallingPkg] = useState<string | null>(null);
 
-  async function syncAction() { 'use server'; await syncCatalog(); revalidatePath('/browse'); }
-  async function installAction(formData: FormData) {
-    'use server';
-    const pkg = String(formData.get('pkg') ?? '');
-    if (!pkg) return;
-    await installExtension(pkg);
-    revalidatePath('/browse');
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await browseCatalog({ q: searchParams.q, language: searchParams.language });
+        if (!cancelled) setSources(data);
+      } catch {
+        if (!cancelled) setSources([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [searchParams]);
+
+  async function handleSync() {
+    setError('');
+    try {
+      await syncCatalog();
+      setSources(await browseCatalog({ q: searchParams.q, language: searchParams.language }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sync failed');
+    }
+  }
+
+  async function handleInstall(pkg: string) {
+    setError('');
+    setInstallingPkg(pkg);
+    try {
+      await installExtension(pkg);
+      setSources(await browseCatalog({ q: searchParams.q, language: searchParams.language }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Install failed');
+    } finally {
+      setInstallingPkg(null);
+    }
   }
 
   return (
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Browse Keiyoushi Catalog</h2>
-        <form action={syncAction}>
-          <button className="px-3 py-1 rounded bg-zinc-800 text-sm">Sync catalog</button>
-        </form>
+        <button className="px-3 py-1 rounded bg-zinc-800 text-sm" onClick={handleSync}>Sync catalog</button>
       </div>
+      {error && <p className="text-red-500 text-sm">{error}</p>}
       <form className="flex gap-2 text-sm" action="/browse">
         <input name="q" defaultValue={searchParams.q ?? ''} placeholder="Search…"
                className="bg-zinc-900 border border-zinc-800 px-2 py-1 rounded" />
@@ -40,10 +68,13 @@ export default async function BrowsePage({ searchParams }: { searchParams: { q?:
                 <div className="font-medium">{s.name}</div>
                 <div className="text-xs text-zinc-500">{s.package_name} • {s.language} • {s.content_warning}</div>
               </div>
-              <form action={installAction}>
-                <input type="hidden" name="pkg" value={s.package_name} />
-                <button className="px-2 py-1 rounded bg-zinc-800 text-sm">Install</button>
-              </form>
+              <button
+                className="px-2 py-1 rounded bg-zinc-800 text-sm disabled:opacity-50"
+                disabled={installingPkg === s.package_name}
+                onClick={() => handleInstall(s.package_name)}
+              >
+                {installingPkg === s.package_name ? 'Installing…' : 'Install'}
+              </button>
             </li>
           ))}
         </ul>
