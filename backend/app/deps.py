@@ -60,14 +60,14 @@ async def get_current_user(request: Request) -> dict:
     """Resolve the logged-in user from the session_token cookie.
 
     Raises 401 if no cookie, unknown token, or expired session.
-    Returns {"id": int, "username": str}.
+    Returns {"id": int, "username": str, "created_at": str}.
     """
     token = request.cookies.get("session_token")
     if not token:
         raise APIError("not_authenticated", "Not authenticated", status_code=401)
     async with get_db() as conn:
         cur = await conn.execute(
-            "SELECT s.user_id AS id, u.username AS username "
+            "SELECT s.user_id AS id, u.username AS username, u.created_at AS created_at "
             "FROM sessions s JOIN users u ON s.user_id = u.id "
             "WHERE s.token = ? AND datetime(s.expires_at) > datetime('now')",
             (token,),
@@ -75,4 +75,4 @@ async def get_current_user(request: Request) -> dict:
         row = await cur.fetchone()
     if row is None:
         raise APIError("not_authenticated", "Not authenticated", status_code=401)
-    return {"id": row["id"], "username": row["username"]}
+    return {"id": row["id"], "username": row["username"], "created_at": row["created_at"]}
