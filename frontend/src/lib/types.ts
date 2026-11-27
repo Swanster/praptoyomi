@@ -1,6 +1,8 @@
 export type Source = {
-  id: string; packageName: string; displayName: string; name: string;
-  lang: string; iconUrl: string | null; homeUrl: string | null; isNsfw: boolean;
+  id: string; packageName?: string; displayName: string; name: string;
+  lang?: string; iconUrl: string | null; homeUrl: string | null; isNsfw: boolean;
+  contentWarning?: string;
+  extension?: { pkgName: string; name?: string; versionName?: string; isInstalled?: boolean } | null;
 };
 export type Manga = {
   id: number; title: string; thumbnailUrl: string | null; sourceId: string;
