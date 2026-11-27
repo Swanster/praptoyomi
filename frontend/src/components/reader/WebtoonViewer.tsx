@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { ImageItem } from './ImageItem';
@@ -37,27 +37,59 @@ export function WebtoonViewer({
   const [controlsOpen, setControlsOpen] = useState(true);
   const lastSentRef = useRef(clampedInitial);
   const restoringRef = useRef(clampedInitial > 1);
+  const settledRef = useRef<Set<number>>(new Set());
+  const latestRef = useRef({ sourceId, mangaId, chapterId, pageCount, current });
+  latestRef.current = { sourceId, mangaId, chapterId, pageCount, current };
   const refs = useRef<Array<HTMLDivElement | null>>([]);
   const setRef = (i: number) => (el: HTMLDivElement | null) => {
     refs.current[i] = el;
   };
 
-  // Restore scroll position when opening an in-progress chapter.
+  const scrollToTarget = useCallback(() => {
+    if (clampedInitial <= 1) return;
+    refs.current[clampedInitial - 1]?.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }, [clampedInitial]);
+
+  // Restore scroll position when opening an in-progress chapter, keeping
+  // restoringRef active until eager images up to clampedInitial settle.
   useEffect(() => {
+    settledRef.current.clear();
     if (clampedInitial <= 1) {
       restoringRef.current = false;
       return;
     }
     restoringRef.current = true;
-    const el = refs.current[clampedInitial - 1];
-    if (el) {
-      el.scrollIntoView({ behavior: 'auto', block: 'start' });
-    }
-    const timer = setTimeout(() => {
+    scrollToTarget();
+
+    const cancelRestore = () => {
       restoringRef.current = false;
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [chapterId, clampedInitial]);
+    };
+    window.addEventListener('wheel', cancelRestore, { passive: true, once: true });
+    window.addEventListener('touchstart', cancelRestore, { passive: true, once: true });
+    const fallback = setTimeout(cancelRestore, 4000);
+    return () => {
+      clearTimeout(fallback);
+      window.removeEventListener('wheel', cancelRestore);
+      window.removeEventListener('touchstart', cancelRestore);
+    };
+  }, [chapterId, clampedInitial, scrollToTarget]);
+
+  const handleImageSettled = useCallback(
+    (index: number) => {
+      if (!restoringRef.current || index >= clampedInitial) return;
+      settledRef.current.add(index);
+      scrollToTarget();
+      if (settledRef.current.size >= clampedInitial) {
+        requestAnimationFrame(() => {
+          scrollToTarget();
+          requestAnimationFrame(() => {
+            restoringRef.current = false;
+          });
+        });
+      }
+    },
+    [clampedInitial, scrollToTarget]
+  );
 
   useEffect(() => {
     const obs = new IntersectionObserver(
@@ -78,39 +110,37 @@ export function WebtoonViewer({
     return () => obs.disconnect();
   }, [pages]);
 
+  const flushProgress = useCallback(() => {
+    const snap = latestRef.current;
+    if (snap.current <= 0 || lastSentRef.current === snap.current) return;
+    lastSentRef.current = snap.current;
+    postProgressClient({
+      source_id: snap.sourceId,
+      manga_id: snap.mangaId,
+      chapter_id: snap.chapterId,
+      page: snap.current,
+      total: snap.pageCount,
+    }).catch(() => {});
+  }, []);
+
   // Debounced progress save.
   useEffect(() => {
     if (current <= 0) return;
-    const t = setTimeout(() => {
-      if (lastSentRef.current === current) return;
-      lastSentRef.current = current;
-      postProgressClient({
-        source_id: sourceId,
-        manga_id: mangaId,
-        chapter_id: chapterId,
-        page: current,
-        total: pageCount,
-      }).catch(() => {});
-    }, 5000);
+    const t = setTimeout(flushProgress, 5000);
     return () => clearTimeout(t);
-  }, [current, sourceId, mangaId, chapterId, pageCount]);
+  }, [current, flushProgress]);
 
-  // Save on tab hide.
+  // Save on tab hide and on SPA unmount (e.g., Next/Prev chapter navigation).
   useEffect(() => {
     const handler = () => {
-      if (document.visibilityState === 'hidden' && current > 0) {
-        postProgressClient({
-          source_id: sourceId,
-          manga_id: mangaId,
-          chapter_id: chapterId,
-          page: current,
-          total: pageCount,
-        }).catch(() => {});
-      }
+      if (document.visibilityState === 'hidden') flushProgress();
     };
     document.addEventListener('visibilitychange', handler);
-    return () => document.removeEventListener('visibilitychange', handler);
-  }, [current, sourceId, mangaId, chapterId, pageCount]);
+    return () => {
+      document.removeEventListener('visibilitychange', handler);
+      flushProgress();
+    };
+  }, [flushProgress]);
 
   const mangaHref = `/sources/${encodeURIComponent(sourceId)}/manga/${mangaId}`;
   const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
@@ -142,11 +172,12 @@ export function WebtoonViewer({
         style={{ maxWidth: 'var(--reader-max-width)' }}
       >
         {pages.map((p, i) => (
-          <div key={p} data-index={i} ref={setRef(i)} className="w-full">
+          <div key={p} data-index={i} ref={setRef(i)} className="w-full scroll-mt-14">
             <ImageItem
               url={p}
               alt={`page ${i + 1}`}
               eager={clampedInitial > 1 ? i < clampedInitial : i < 2}
+              onSettled={i < clampedInitial ? () => handleImageSettled(i) : undefined}
             />
           </div>
         ))}

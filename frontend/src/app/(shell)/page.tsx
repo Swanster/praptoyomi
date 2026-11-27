@@ -13,7 +13,7 @@ function progressPercent(it: Progress): number {
 }
 
 function chapterLabel(it: Progress): string {
-  if (it.chapter_number != null) return `Ch. ${it.chapter_number}`;
+  if (it.chapter_number != null && it.chapter_number >= 0) return `Ch. ${it.chapter_number}`;
   if (it.chapter_name) return it.chapter_name;
   return `Ch. #${it.chapter_id}`;
 }

@@ -34,10 +34,11 @@ export default function SourcePage({
     setLoading(true);
     (async () => {
       const page = Number(searchParams.page ?? '1');
+      const searchQuery = searchParams.q?.trim() ?? '';
       try {
         const data =
-          tab === 'search'
-            ? await search(sid, searchParams.q ?? '', page)
+          tab === 'search' && searchQuery
+            ? await search(sid, searchQuery, page)
             : tab === 'latest'
               ? await latest(sid, page)
               : await popular(sid, page);
@@ -56,7 +57,12 @@ export default function SourcePage({
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
-    const u = new URLSearchParams({ tab: 'search', q: query.trim() });
+    const trimmed = query.trim();
+    if (!trimmed) {
+      router.push(`/sources/${encodeURIComponent(sid)}?tab=popular`);
+      return;
+    }
+    const u = new URLSearchParams({ tab: 'search', q: trimmed });
     router.push(`/sources/${encodeURIComponent(sid)}?${u.toString()}`);
   }
 

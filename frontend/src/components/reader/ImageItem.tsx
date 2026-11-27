@@ -5,10 +5,12 @@ export function ImageItem({
   url,
   alt,
   eager = false,
+  onSettled,
 }: {
   url: string;
   alt: string;
   eager?: boolean;
+  onSettled?: () => void;
 }) {
   const [errored, setErrored] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
@@ -39,7 +41,11 @@ export function ImageItem({
       src={url}
       alt={alt}
       loading={eager ? 'eager' : 'lazy'}
-      onError={() => setErrored(true)}
+      onLoad={() => onSettled?.()}
+      onError={() => {
+        setErrored(true);
+        onSettled?.();
+      }}
       className="w-full h-auto block select-none"
     />
   );
