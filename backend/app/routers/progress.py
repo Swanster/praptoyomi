@@ -38,5 +38,9 @@ async def post_progress(
 async def continue_reading(
     current_user: dict = Depends(get_current_user),
     limit: int = Query(20, ge=1, le=100),
+    cache: TTLCacheWrapper = Depends(cache_dep),
+    suwayomi: SuwayomiClient = Depends(suwayomi_dep),
 ) -> list[dict]:
-    return await prog.list_continue_reading(limit=limit, user_id=current_user["id"])
+    return await prog.list_continue_reading(
+        limit=limit, user_id=current_user["id"], suwayomi=suwayomi, cache=cache
+    )

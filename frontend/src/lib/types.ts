@@ -20,6 +20,8 @@ export type LibraryEntry = { source_id: string; manga_id: number; added_at: stri
 export type Progress = {
   source_id: string; manga_id: number; chapter_id: number;
   last_page: number; page_count: number; is_completed: number; updated_at: string;
+  title?: string | null; thumbnailUrl?: string | null;
+  chapter_name?: string | null; chapter_number?: number | null;
 };
 export type CatalogSource = {
   id: string; package_name: string; name: string; language: string; content_warning: string;
