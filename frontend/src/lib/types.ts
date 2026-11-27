@@ -13,7 +13,7 @@ export type Chapter = {
   url: string; sourceOrder: number;
 };
 export type ChapterPages = {
-  chapterId: number; mangaId: number; pageCount: number;
+  chapter_id: number; manga_id: number | null; page_count: number;
   pages: string[];   // app-owned /api/chapter/{id}/page/{i}
 };
 export type LibraryEntry = { source_id: string; manga_id: number; added_at: string; title?: string | null; thumbnailUrl?: string | null };

@@ -95,7 +95,7 @@ export default function ReadPage({
       prevChapterHref={navInfo?.prevHref}
       nextChapterHref={navInfo?.nextHref}
       pages={data.pages}
-      pageCount={data.pageCount}
+      pageCount={data.page_count ?? data.pages.length}
     />
   );
 }

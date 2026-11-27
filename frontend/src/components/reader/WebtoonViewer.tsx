@@ -32,14 +32,16 @@ export function WebtoonViewer({
   pageCount,
 }: Props) {
   const total = pages.length;
+  const safeTotal = pageCount > 0 ? pageCount : total;
   const clampedInitial = initialPage > 1 && initialPage <= total ? initialPage : 0;
-  const [current, setCurrent] = useState(clampedInitial || 1);
+  const [current, setCurrent] = useState(total > 0 ? clampedInitial || 1 : 0);
   const [controlsOpen, setControlsOpen] = useState(true);
   const lastSentRef = useRef(clampedInitial);
   const restoringRef = useRef(clampedInitial > 1);
   const settledRef = useRef<Set<number>>(new Set());
-  const latestRef = useRef({ sourceId, mangaId, chapterId, pageCount, current });
-  latestRef.current = { sourceId, mangaId, chapterId, pageCount, current };
+  const footerRef = useRef<HTMLElement | null>(null);
+  const latestRef = useRef({ sourceId, mangaId, chapterId, total: safeTotal, current });
+  latestRef.current = { sourceId, mangaId, chapterId, total: safeTotal, current };
   const refs = useRef<Array<HTMLDivElement | null>>([]);
   const setRef = (i: number) => (el: HTMLDivElement | null) => {
     refs.current[i] = el;
@@ -98,6 +100,10 @@ export function WebtoonViewer({
         let best: { i: number; ratio: number } | null = null;
         for (const e of entries) {
           if (!e.isIntersecting) continue;
+          if (e.target === footerRef.current && total > 0) {
+            setCurrent(total);
+            return;
+          }
           const i = Number((e.target as HTMLElement).dataset.index);
           if (!Number.isFinite(i)) continue;
           if (!best || e.intersectionRatio > best.ratio) best = { i, ratio: e.intersectionRatio };
@@ -107,28 +113,33 @@ export function WebtoonViewer({
       { threshold: [0, 0.5, 1] }
     );
     refs.current.forEach((el) => el && obs.observe(el));
+    if (footerRef.current) obs.observe(footerRef.current);
     return () => obs.disconnect();
-  }, [pages]);
+  }, [pages, total]);
 
   const flushProgress = useCallback(() => {
     const snap = latestRef.current;
-    if (snap.current <= 0 || lastSentRef.current === snap.current) return;
+    if (snap.current <= 0 || snap.total <= 0 || lastSentRef.current === snap.current) return;
     lastSentRef.current = snap.current;
     postProgressClient({
       source_id: snap.sourceId,
       manga_id: snap.mangaId,
       chapter_id: snap.chapterId,
       page: snap.current,
-      total: snap.pageCount,
+      total: snap.total,
     }).catch(() => {});
   }, []);
 
-  // Debounced progress save.
+  // Save immediately when reaching the last page; debounce otherwise.
   useEffect(() => {
     if (current <= 0) return;
+    if (safeTotal > 0 && current >= safeTotal) {
+      flushProgress();
+      return;
+    }
     const t = setTimeout(flushProgress, 5000);
     return () => clearTimeout(t);
-  }, [current, flushProgress]);
+  }, [current, safeTotal, flushProgress]);
 
   // Save on tab hide and on SPA unmount (e.g., Next/Prev chapter navigation).
   useEffect(() => {
@@ -184,6 +195,7 @@ export function WebtoonViewer({
       </div>
 
       <footer
+        ref={footerRef}
         onClick={(e) => e.stopPropagation()}
         className="mx-auto px-4 py-8 pb-24 flex flex-wrap items-center justify-center gap-3"
         style={{ maxWidth: 'var(--reader-max-width)' }}

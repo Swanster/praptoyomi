@@ -45,6 +45,7 @@ async def test_pages_rewrite_to_app_owned_paths_and_never_expose_suwayomi_paths(
             assert r.status_code == 200
             j = r.json()
         # Every URL is app-owned, never Suwayomi.
+        assert j["page_count"] == 2
         assert j["pages"] == ["/api/chapter/9/page/0", "/api/chapter/9/page/1"]
         for p in j["pages"]:
             assert not p.startswith("/api/v1/")

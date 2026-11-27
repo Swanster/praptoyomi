@@ -47,7 +47,11 @@ export const removeFromLibrary = (sourceId: string, mangaId: number) =>
   clientFetch<{ ok: boolean }>(`/api/library/${encodeURIComponent(sourceId)}/${mangaId}`, { method: 'DELETE' });
 
 export const postProgress = (p: { source_id: string; manga_id: number; chapter_id: number; page: number; total: number }) =>
-  clientFetch<{ ok: boolean; is_completed: boolean }>('/api/progress', { method: 'POST', body: JSON.stringify(p) });
+  clientFetch<{ ok: boolean; is_completed: boolean }>('/api/progress', {
+    method: 'POST',
+    body: JSON.stringify(p),
+    keepalive: true,
+  });
 export const listContinueReading = (limit = 20) => clientFetch<Progress[]>(`/api/progress/continue?limit=${limit}`);
 
 export const getSetting = async (key: string): Promise<string | null> => {
