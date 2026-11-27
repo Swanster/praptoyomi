@@ -7,7 +7,11 @@ from app.services.suwayomi import SuwayomiClient
 from app.services import settings as settings_svc
 
 
-router = APIRouter(prefix="/sources", tags=["sources"])
+router = APIRouter(
+    prefix="/sources",
+    tags=["sources"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("")

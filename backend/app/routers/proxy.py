@@ -4,11 +4,15 @@ from fastapi.responses import StreamingResponse
 import httpx
 
 from app import config
-from app.deps import http_dep
+from app.deps import get_current_user, http_dep
 from app.services.proxy import stream_image
 
 
-router = APIRouter(prefix="/proxy", tags=["proxy"])
+router = APIRouter(
+    prefix="/proxy",
+    tags=["proxy"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("/image")
@@ -21,5 +25,8 @@ async def proxy_image(
     return StreamingResponse(
         stream_image(url, referer, allowed, http),
         media_type="image/jpeg",
-        headers={"Cache-Control": "public, max-age=86400, immutable"},
+        headers={
+            "Cache-Control": "public, max-age=86400, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
     )

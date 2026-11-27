@@ -169,3 +169,187 @@ async def test_register_and_login_password_over_72_bytes(db_path):
         assert log.status_code == 200
         bad = await ac.post("/api/auth/login", json={"username": username, "password": ("a" * 71) + "b"})
         assert bad.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_register_disabled_when_allow_registration_false(db_path, monkeypatch):
+    import app.config as cfg
+    monkeypatch.setattr(cfg.settings, "allow_registration", False)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        r = await ac.post("/api/auth/register", json={"username": _unique_username(), "password": PASSWORD})
+        assert r.status_code == 403
+        assert r.json()["error"]["code"] == "registration_disabled"
+
+
+@pytest.mark.asyncio
+async def test_session_cookie_secure_on_https_forwarded_proto(db_path):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        r = await ac.post(
+            "/api/auth/register",
+            json={"username": _unique_username(), "password": PASSWORD},
+            headers={"X-Forwarded-Proto": "https"},
+        )
+        assert r.status_code == 200
+        assert "Secure" in r.headers.get("set-cookie", "")
+
+
+@pytest.mark.asyncio
+async def test_unauthenticated_catalog_sources_proxy_rejected(db_path):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        for method, path in [
+            ("GET", "/api/catalog/browse"),
+            ("POST", "/api/catalog/sync"),
+            ("GET", "/api/sources/s1"),
+            ("GET", "/api/sources/s1/popular"),
+            ("GET", "/api/sources/s1/latest"),
+            ("GET", "/api/sources/s1/search?q=solo"),
+            ("GET", "/api/proxy/image?url=https://cdn.mangadex.org/a.jpg"),
+        ]:
+            resp = await ac.request(method, path)
+            assert resp.status_code == 401, f"{method} {path} returned {resp.status_code}"
+
+
+@pytest.mark.asyncio
+async def test_first_user_is_admin_and_second_is_not(tmp_path, monkeypatch):
+    from app.config import Settings
+    import app.config as cfg
+    from app.db.session import init_db
+    from app.deps import startup, shutdown
+
+    monkeypatch.setenv("KOMIK_DB_PATH", str(tmp_path / "fresh.db"))
+    monkeypatch.delenv("KOMIK_REQUIRE_INVITE", raising=False)
+    cfg.settings = Settings()
+    await init_db()
+    await startup()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as first:
+            info0 = (await first.get("/api/auth/registration-info")).json()
+            assert info0 == {"allow_registration": True, "invite_required": False}
+
+            r1 = await first.post("/api/auth/register", json={"username": "owner", "password": PASSWORD})
+            assert r1.status_code == 200
+            assert r1.json()["is_admin"] is True
+            me1 = await first.get("/api/auth/me")
+            assert me1.json()["is_admin"] is True
+
+            info1 = (await first.get("/api/auth/registration-info")).json()
+            assert info1 == {"allow_registration": True, "invite_required": True}
+
+            inv_resp = await first.post("/api/auth/invites", json={"max_uses": 1, "expires_in_hours": 24})
+            assert inv_resp.status_code == 201
+            invite_code = inv_resp.json()["code"]
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as second:
+            # Without invite code, second registration is blocked by default.
+            blocked = await second.post("/api/auth/register", json={"username": "stranger", "password": PASSWORD})
+            assert blocked.status_code == 403
+            assert blocked.json()["error"]["code"] == "invalid_invite_code"
+
+            r2 = await second.post(
+                "/api/auth/register",
+                json={"username": "friend", "password": PASSWORD, "invite_code": invite_code},
+            )
+            assert r2.status_code == 200
+            assert r2.json()["is_admin"] is False
+            me2 = await second.get("/api/auth/me")
+            assert me2.json()["is_admin"] is False
+            # Non-admin friend cannot access catalog or invite admin endpoints
+            assert (await second.get("/api/catalog/browse")).status_code == 403
+            assert (await second.post("/api/catalog/sync")).status_code == 403
+            assert (await second.get("/api/auth/invites")).status_code == 403
+            assert (await second.post("/api/auth/invites", json={"max_uses": 1})).status_code == 403
+
+        # Reusing the 1-use invite code must fail.
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as third:
+            reused = await third.post(
+                "/api/auth/register",
+                json={"username": "stranger2", "password": PASSWORD, "invite_code": invite_code},
+            )
+            assert reused.status_code == 403
+            assert reused.json()["error"]["code"] == "invalid_invite_code"
+    finally:
+        await shutdown()
+
+
+@pytest.mark.asyncio
+async def test_invite_revoke_and_list(tmp_path, monkeypatch):
+    from app.config import Settings
+    import app.config as cfg
+    from app.db.session import init_db
+    from app.deps import startup, shutdown
+
+    monkeypatch.setenv("KOMIK_DB_PATH", str(tmp_path / "revoke.db"))
+    monkeypatch.delenv("KOMIK_REQUIRE_INVITE", raising=False)
+    cfg.settings = Settings()
+    await init_db()
+    await startup()
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as admin:
+            await admin.post("/api/auth/register", json={"username": "owner", "password": PASSWORD})
+            created = (await admin.post("/api/auth/invites", json={"max_uses": 5, "expires_in_hours": 24})).json()
+            listed = (await admin.get("/api/auth/invites")).json()
+            assert len(listed) == 1
+            assert "code" not in listed[0]
+            assert listed[0]["code_prefix"] == created["code"][:6]
+
+            rev = await admin.delete(f"/api/auth/invites/{created['id']}")
+            assert rev.status_code == 200
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as friend:
+            r = await friend.post(
+                "/api/auth/register",
+                json={"username": "late_friend", "password": PASSWORD, "invite_code": created["code"]},
+            )
+            assert r.status_code == 403
+            assert r.json()["error"]["code"] == "invalid_invite_code"
+    finally:
+        await shutdown()
+
+
+@pytest.mark.asyncio
+async def test_invite_code_required_when_configured(db_path, monkeypatch):
+    import app.config as cfg
+    monkeypatch.setattr(cfg.settings, "invite_code", "rahasia-123")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        info = await ac.get("/api/auth/registration-info")
+        assert info.status_code == 200
+        assert info.json() == {"allow_registration": True, "invite_required": True}
+
+        bad1 = await ac.post("/api/auth/register", json={"username": _unique_username(), "password": PASSWORD})
+        assert bad1.status_code == 403
+        assert bad1.json()["error"]["code"] == "invalid_invite_code"
+
+        bad2 = await ac.post(
+            "/api/auth/register",
+            json={"username": _unique_username(), "password": PASSWORD, "invite_code": "wrong"},
+        )
+        assert bad2.status_code == 403
+
+        ok = await ac.post(
+            "/api/auth/register",
+            json={"username": _unique_username(), "password": PASSWORD, "invite_code": "rahasia-123"},
+        )
+        assert ok.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_legacy_users_table_migration_adds_is_admin(tmp_path, monkeypatch):
+    import aiosqlite
+    from app.config import Settings
+    import app.config as cfg
+    from app.db.session import init_db, get_db
+
+    legacy_db = tmp_path / "legacy.db"
+    async with aiosqlite.connect(legacy_db) as conn:
+        await conn.execute(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
+        )
+        await conn.execute("INSERT INTO users (id, username, password_hash) VALUES (1, 'owner', 'hash')")
+        await conn.commit()
+
+    monkeypatch.setenv("KOMIK_DB_PATH", str(legacy_db))
+    cfg.settings = Settings()
+    await init_db()
+    async with get_db() as conn:
+        row = await (await conn.execute("SELECT is_admin FROM users WHERE id = 1")).fetchone()
+        assert row["is_admin"] == 1

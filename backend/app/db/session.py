@@ -13,6 +13,15 @@ SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 async def _apply_schema(conn: aiosqlite.Connection) -> None:
     sql = SCHEMA_PATH.read_text()
     await conn.executescript(sql)
+    cur = await conn.execute("PRAGMA table_info(users)")
+    cols = {row[1] for row in await cur.fetchall()}
+    if "is_admin" not in cols:
+        await conn.execute(
+            "ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0"
+        )
+        await conn.execute(
+            "UPDATE users SET is_admin = 1 WHERE id = (SELECT id FROM users ORDER BY id ASC LIMIT 1)"
+        )
     await conn.commit()
 
 

@@ -1,13 +1,17 @@
 from __future__ import annotations
 from fastapi import APIRouter, Depends
 
-from app.deps import cache_dep, suwayomi_dep
+from app.deps import cache_dep, get_current_user, suwayomi_dep
 from app.services.cache import TTLCacheWrapper
 from app.services.suwayomi import SuwayomiClient
 from app.services.pages import fetch_and_rewrite
 
 
-router = APIRouter(prefix="/chapter", tags=["chapter"])
+router = APIRouter(
+    prefix="/chapter",
+    tags=["chapter"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("/{chapter_id}/pages")

@@ -72,6 +72,8 @@ async def stream_page_image(
     if page_index < 0:
         raise APIError("page_not_found", "page index must be >= 0", 404)
     suwayomi_path = await _ensure_path(chapter_id, page_index, suwayomi)
+    if not suwayomi_path.startswith("/") or suwayomi_path.startswith("//"):
+        raise APIError("upstream_error", "invalid upstream page path", 502)
     upstream = f"{SUWAYOMI_PAGE_BASE_URL}{suwayomi_path}"
     req = http.build_request("GET", upstream)
     resp = await http.send(req, follow_redirects=False, stream=True)

@@ -39,6 +39,9 @@ async def test_get_manga_uses_fetchMangaAndChapters_with_required_bools():
         }}
     }))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        unauth = await ac.get("/api/manga/1")
+        assert unauth.status_code == 401
+        await ac.post("/api/auth/register", json={"username": "manga_u", "password": "password123"})
         r = await ac.get("/api/manga/1")
         assert r.status_code == 200
     body = route.calls.last.request.content.decode()
@@ -68,7 +71,11 @@ async def test_get_manga_overlays_per_user_reading_progress():
     user_b = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
     try:
         await user_a.post("/api/auth/register", json={"username": "alice", "password": "password123"})
-        await user_b.post("/api/auth/register", json={"username": "bob", "password": "password123"})
+        inv = (await user_a.post("/api/auth/invites", json={"max_uses": 1, "expires_in_hours": 24})).json()
+        await user_b.post(
+            "/api/auth/register",
+            json={"username": "bob", "password": "password123", "invite_code": inv["code"]},
+        )
         me_a = (await user_a.get("/api/auth/me")).json()
         await upsert_progress("a:en", 1, 9, last_page=10, total_pages=10, user_id=me_a["id"])
         await upsert_progress("a:en", 1, 10, last_page=3, total_pages=12, user_id=me_a["id"])
@@ -89,6 +96,17 @@ async def test_get_manga_overlays_per_user_reading_progress():
         assert chs_b[0]["lastPageRead"] == 0
         assert chs_b[1]["isRead"] is False
         assert chs_b[1]["lastPageRead"] == 0
+
+        # Per-user inLibrary isolation: Alice adds manga 1, Bob still sees False.
+        from app.services.library import add_to_library
+        class _FakeSuw:
+            async def set_in_library(self, manga_id, in_library):
+                return {"updateManga": {"manga": {"id": manga_id, "inLibrary": in_library}}}
+        await add_to_library("a:en", 1, _FakeSuw(), user_id=me_a["id"])
+        ra2 = await user_a.get("/api/manga/1")
+        rb2 = await user_b.get("/api/manga/1")
+        assert ra2.json()["fetchMangaAndChapters"]["manga"]["inLibrary"] is True
+        assert rb2.json()["fetchMangaAndChapters"]["manga"]["inLibrary"] is False
     finally:
         await user_a.aclose()
         await user_b.aclose()

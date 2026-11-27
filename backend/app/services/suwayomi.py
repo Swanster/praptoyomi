@@ -181,27 +181,27 @@ class SuwayomiClient:
     ) -> dict:
         field = "install: true" if install else "uninstall: true"
         q = f"""
-        mutation {{
-          updateExtension(input: {{id: "{pkg_name}", patch: {{{field}}}}}) {{
+        mutation($id: String!) {{
+          updateExtension(input: {{id: $id, patch: {{{field}}}}}) {{
             extension {{ pkgName isInstalled hasUpdate }}
           }}
         }}
         """
-        return await self._exec(q)
+        return await self._exec(q, {"id": pkg_name})
 
     async def add_extension_store(self, index_url: str) -> dict:
         # Live schema (Suwayomi v2.x): addExtensionStore(input: {indexUrl})
         # returns AddExtensionStorePayload { extensionStore: ExtensionStoreType }.
         # Idempotent at the upstream: Suwayomi returns the existing store
         # when the same indexUrl is registered again.
-        q = f"""
-        mutation {{
-          addExtensionStore(input: {{indexUrl: "{index_url}"}}) {{
-            extensionStore {{ name indexUrl }}
-          }}
-        }}
+        q = """
+        mutation($indexUrl: String!) {
+          addExtensionStore(input: {indexUrl: $indexUrl}) {
+            extensionStore { name indexUrl }
+          }
+        }
         """
-        return await self._exec(q)
+        return await self._exec(q, {"indexUrl": index_url})
 
     async def fetch_extensions(self) -> dict:
         # After registering a store, Suwayomi does not auto-pull its

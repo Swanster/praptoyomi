@@ -11,6 +11,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const open = useUiStore((s) => s.sidebarOpen);
   const { logout, isAuthenticated, user } = useAuth();
+  const navItems = NAV_ITEMS.filter((item) => item.href !== '/browse' || user?.is_admin);
 
   return (
     <aside
@@ -27,7 +28,7 @@ export function Sidebar() {
       </div>
 
       <nav className="p-2.5 space-y-1 flex-1">
-        {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+        {navItems.map(({ href, label, icon: Icon }) => {
           const active = isNavActive(pathname, href);
           return (
             <Link

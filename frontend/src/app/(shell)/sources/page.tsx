@@ -3,12 +3,14 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { listSources, getSetting } from '@/lib/api.client';
+import { useAuth } from '@/lib/auth';
 import { SourceGrid } from '@/components/sources/SourceGrid';
 import { Button } from '@/components/ui/button';
 import type { Source } from '@/lib/types';
 
 export default function SourcesPage({ searchParams }: { searchParams: { lang?: string; nsfw?: string } }) {
   const router = useRouter();
+  const { user } = useAuth();
   const [sources, setSources] = useState<Source[]>([]);
   const [lang, setLang] = useState(searchParams.lang ?? '');
   const [nsfw, setNsfw] = useState(searchParams.nsfw === '1');
@@ -58,12 +60,14 @@ export default function SourcesPage({ searchParams }: { searchParams: { lang?: s
           <h2 className="text-lg font-semibold">Installed Sources</h2>
           <p className="text-xs text-muted">Extensions ready on your Suwayomi server</p>
         </div>
-        <Link
-          href="/browse"
-          className="text-xs font-medium px-3 py-2 rounded-lg border border-line bg-surface hover:border-muted/60 transition-colors shrink-0"
-        >
-          Install more
-        </Link>
+        {user?.is_admin && (
+          <Link
+            href="/browse"
+            className="text-xs font-medium px-3 py-2 rounded-lg border border-line bg-surface hover:border-muted/60 transition-colors shrink-0"
+          >
+            Install more
+          </Link>
+        )}
       </div>
 
       <form className="flex flex-wrap items-center gap-3 text-sm" onSubmit={handleApply}>

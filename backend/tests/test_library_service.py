@@ -117,3 +117,29 @@ async def test_list_library_uses_cache_for_repeat_calls(db_path):
     calls_after_first = list(sw.calls)
     await lib.list_library(user_id=1, suwayomi=sw, cache=cache)
     assert sw.calls == calls_after_first
+
+
+@pytest.mark.asyncio
+async def test_remove_is_scoped_to_user_id_and_preserves_other_users(db_path):
+    async with get_db() as conn:
+        await conn.execute(
+            "INSERT INTO users (id, username, password_hash) VALUES (2, 'other', 'hash')"
+        )
+        await conn.commit()
+
+    sw = FakeSuwayomi()
+    await lib.add_to_library("a:en", 1, sw, user_id=1)
+    await lib.add_to_library("a:en", 1, sw, user_id=2)
+
+    await lib.remove_from_library("a:en", 1, sw, user_id=2)
+    # User 1's library row must remain untouched and Suwayomi should not flip inLibrary=False yet.
+    user1_rows = await lib.list_library(user_id=1)
+    user2_rows = await lib.list_library(user_id=2)
+    assert len(user1_rows) == 1
+    assert len(user2_rows) == 0
+    assert (1, False) not in sw.calls
+
+    # Once User 1 also removes it, Suwayomi flips inLibrary=False.
+    await lib.remove_from_library("a:en", 1, sw, user_id=1)
+    assert sw.calls[-1] == (1, False)
+    assert await lib.list_library(user_id=1) == []

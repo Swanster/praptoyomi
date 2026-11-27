@@ -7,18 +7,46 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-export default function RegisterPage() {
+export default function RegisterPage({
+  searchParams,
+}: {
+  searchParams?: { invite?: string };
+}) {
   const router = useRouter();
   const { checkSession, isAuthenticated } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [inviteCode, setInviteCode] = useState(searchParams?.invite ?? '');
+  const [allowReg, setAllowReg] = useState(true);
+  const [inviteRequired, setInviteRequired] = useState(Boolean(searchParams?.invite));
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
+    if (searchParams?.invite) {
+      setInviteCode(searchParams.invite);
+      setInviteRequired(true);
+    }
+  }, [searchParams?.invite]);
+
+  useEffect(() => {
     if (isAuthenticated) router.replace('/');
   }, [isAuthenticated, router]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/registration-info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        if (!cancelled && info) {
+          setAllowReg(Boolean(info.allow_registration));
+          setInviteRequired(Boolean(info.invite_required) || Boolean(searchParams?.invite));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [searchParams?.invite]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -33,10 +61,15 @@ export default function RegisterPage() {
     }
     setSubmitting(true);
     try {
+      const payload: { username: string; password: string; invite_code?: string } = {
+        username,
+        password,
+      };
+      if (inviteCode.trim()) payload.invite_code = inviteCode.trim();
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
@@ -70,6 +103,11 @@ export default function RegisterPage() {
           </div>
         </div>
 
+        {!allowReg ? (
+          <div className="rounded-lg border border-line bg-elevated/60 px-4 py-3 text-xs text-muted">
+            Registration is currently disabled by the server owner.
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
             <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
@@ -113,10 +151,23 @@ export default function RegisterPage() {
               maxLength={128}
             />
           </div>
+          {inviteRequired && (
+            <div className="space-y-1.5">
+              <Label htmlFor="inviteCode">Invite code</Label>
+              <Input
+                id="inviteCode"
+                autoComplete="off"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+                required
+              />
+            </div>
+          )}
           <Button type="submit" disabled={submitting} className="w-full">
             {submitting ? 'Creating account…' : 'Create account'}
           </Button>
         </form>
+        )}
 
         <p className="text-xs text-muted text-center">
           Already have an account?{' '}

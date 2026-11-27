@@ -3,13 +3,17 @@ from fastapi import APIRouter, Depends
 import httpx
 
 from app import config
-from app.deps import http_dep, suwayomi_dep
+from app.deps import get_current_admin, http_dep, suwayomi_dep
 from app.services import catalog as cat
 from app.services.suwayomi import SuwayomiClient
 from app.db.session import get_db
 
 
-router = APIRouter(prefix="/catalog", tags=["catalog"])
+router = APIRouter(
+    prefix="/catalog",
+    tags=["catalog"],
+    dependencies=[Depends(get_current_admin)],
+)
 CATALOG_URL = "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json"
 
 

@@ -2,12 +2,15 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { browseCatalog, installExtension, syncCatalog } from '@/lib/api.client';
+import { useAuth } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { CatalogSource } from '@/lib/types';
 
 export default function BrowsePage({ searchParams }: { searchParams: { q?: string; language?: string } }) {
   const router = useRouter();
+  const { user } = useAuth();
+  const isAdmin = Boolean(user?.is_admin);
   const [sources, setSources] = useState<CatalogSource[]>([]);
   const [q, setQ] = useState(searchParams.q ?? '');
   const [language, setLanguage] = useState(searchParams.language ?? '');
@@ -22,6 +25,10 @@ export default function BrowsePage({ searchParams }: { searchParams: { q?: strin
   }, [searchParams.q, searchParams.language]);
 
   useEffect(() => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setError('');
     setLoading(true);
@@ -39,7 +46,7 @@ export default function BrowsePage({ searchParams }: { searchParams: { q?: strin
       }
     })();
     return () => { cancelled = true; };
-  }, [searchParams.q, searchParams.language]);
+  }, [isAdmin, searchParams.q, searchParams.language]);
 
   function handleFilter(e: React.FormEvent) {
     e.preventDefault();
@@ -74,6 +81,16 @@ export default function BrowsePage({ searchParams }: { searchParams: { q?: strin
     } finally {
       setInstallingPkg(null);
     }
+  }
+
+  if (!isAdmin) {
+    return (
+      <div className="max-w-4xl mx-auto p-4 md:p-6">
+        <div className="rounded-xl border border-line bg-surface p-6 text-sm text-muted">
+          Admin privileges are required to manage extensions.
+        </div>
+      </div>
+    );
   }
 
   return (

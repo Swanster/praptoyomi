@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-type User = { id: number; username: string; created_at: string };
+type User = { id: number; username: string; is_admin?: boolean; created_at: string };
 
 type AuthState = {
   user: User | null;

@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     proxy_allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=list)
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     session_ttl_days: int = Field(default=30, alias="KOMIK_SESSION_TTL_DAYS")
+    allow_registration: bool = Field(default=True, alias="KOMIK_ALLOW_REGISTRATION")
+    require_invite: bool = Field(default=True, alias="KOMIK_REQUIRE_INVITE")
+    invite_code: str = Field(default="", alias="KOMIK_INVITE_CODE")
+    cookie_secure: bool | None = Field(default=None, alias="KOMIK_COOKIE_SECURE")
 
     @field_validator("cors_origins", "proxy_allowed_hosts", mode="before")
     @classmethod

@@ -3,6 +3,7 @@ import os
 import pytest_asyncio
 
 os.environ.setdefault("KOMIK_DB_PATH", ":memory:")
+os.environ.setdefault("KOMIK_REQUIRE_INVITE", "false")
 
 from app.db.session import init_db, get_db  # noqa: E402
 from app.deps import startup, shutdown  # noqa: E402

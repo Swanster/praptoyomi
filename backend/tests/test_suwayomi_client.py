@@ -248,3 +248,34 @@ async def test_fetch_extensions_sends_mutation():
     assert "fetchExtensions" in body
     assert "input: {}" in body
     assert res["fetchExtensions"]["extensionStores"][0]["name"] == "Keiyoushi"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_update_extension_uses_graphql_variables_not_interpolation():
+    import json
+    payload = 'evil", patch: {uninstall: true}}) { extension { pkgName } } #'
+    route = respx.post(SUW).mock(return_value=gql({"data": {"updateExtension": {
+        "extension": {"pkgName": payload, "isInstalled": True}}}}))
+    async with AsyncClient() as http:
+        c = SuwayomiClient(SUW, http)
+        await c.install_extension(payload)
+    sent = json.loads(route.calls.last.request.content.decode())
+    assert sent["variables"] == {"id": payload}
+    assert "evil" not in sent["query"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_add_extension_store_uses_graphql_variables():
+    import json
+    url = 'https://evil.example/"}) { extensionStore { name } } #'
+    route = respx.post(SUW).mock(return_value=gql({"data": {
+        "addExtensionStore": {"extensionStore": {"name": "Test", "indexUrl": url}}
+    }}))
+    async with AsyncClient() as http:
+        c = SuwayomiClient(SUW, http)
+        await c.add_extension_store(url)
+    sent = json.loads(route.calls.last.request.content.decode())
+    assert sent["variables"] == {"indexUrl": url}
+    assert "evil.example" not in sent["query"]

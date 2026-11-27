@@ -2,17 +2,20 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/lib/auth';
 import { NAV_ITEMS, isNavActive } from './nav';
 
 export function MobileNav() {
   const pathname = usePathname();
+  const { user } = useAuth();
+  const navItems = NAV_ITEMS.filter((item) => item.href !== '/browse' || user?.is_admin);
   return (
     <nav
       aria-label="Primary mobile navigation"
       className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-line bg-surface/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="grid grid-cols-4">
-        {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+      <div className={cn('grid', navItems.length === 3 ? 'grid-cols-3' : 'grid-cols-4')}>
+        {navItems.map(({ href, label, icon: Icon }) => {
           const active = isNavActive(pathname, href);
           return (
             <Link

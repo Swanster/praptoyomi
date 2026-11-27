@@ -6,7 +6,7 @@ services:
     image: ghcr.io/suwayomi/suwayomi-server:latest
     container_name: komik-suwayomi
     ports:
-      - "4567:4567"
+      - "127.0.0.1:4567:4567"
     environment:
       - SUWAYOMI_WEBUI_ENABLED=false
       # Suwayomi's startup script hardcodes the java invocation and

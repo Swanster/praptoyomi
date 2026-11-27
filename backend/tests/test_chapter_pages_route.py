@@ -41,6 +41,9 @@ async def test_pages_rewrite_to_app_owned_paths_and_never_expose_suwayomi_paths(
     }}}))
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            unauth = await ac.get("/api/chapter/9/pages")
+            assert unauth.status_code == 401
+            await ac.post("/api/auth/register", json={"username": "ch_pages_u", "password": "password123"})
             r = await ac.get("/api/chapter/9/pages")
             assert r.status_code == 200
             j = r.json()

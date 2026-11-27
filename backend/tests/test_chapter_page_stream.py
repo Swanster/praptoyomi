@@ -41,9 +41,13 @@ async def test_page_stream_proxies_to_suwayomi_and_returns_bytes():
         200, content=b"\xff\xd8FAKE2", headers={"content-type": "image/jpeg"}))
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            unauth = await ac.get("/api/chapter/9/page/0")
+            assert unauth.status_code == 401
+            await ac.post("/api/auth/register", json={"username": "ch_stream_u", "password": "password123"})
             r = await ac.get("/api/chapter/9/page/0")
             assert r.status_code == 200
             assert r.content == b"\xff\xd8FAKE"
             assert r.headers["cache-control"] == "public, max-age=86400, immutable"
+            assert r.headers["x-content-type-options"] == "nosniff"
     finally:
         clear_chapter_cache(9)

@@ -4,10 +4,14 @@ from fastapi.responses import Response
 import httpx
 
 from app import config
-from app.deps import http_dep
+from app.deps import get_current_user, http_dep
 
 
-router = APIRouter(prefix="/v1/manga", tags=["manga-thumbnail"])
+router = APIRouter(
+    prefix="/v1/manga",
+    tags=["manga-thumbnail"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("/{manga_id}/thumbnail")

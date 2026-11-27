@@ -75,5 +75,23 @@ export const browseCatalog = (p: { q?: string; language?: string; nsfw?: boolean
 };
 export const syncCatalog = () => clientFetch<{ synced: number }>('/api/catalog/sync', { method: 'POST' });
 
+export type InviteSummary = {
+  id: number;
+  code_prefix: string;
+  max_uses: number;
+  uses_count: number;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+};
+
+export type CreatedInvite = InviteSummary & { code: string };
+
+export const listInvites = () => clientFetch<InviteSummary[]>('/api/auth/invites');
+export const createInvite = (p: { max_uses: number; expires_in_hours: number | null }) =>
+  clientFetch<CreatedInvite>('/api/auth/invites', { method: 'POST', body: JSON.stringify(p) });
+export const revokeInvite = (id: number) =>
+  clientFetch<{ ok: boolean }>(`/api/auth/invites/${id}`, { method: 'DELETE' });
+
 // Keep the old name for WebtoonViewer compatibility
 export const postProgressClient = postProgress;

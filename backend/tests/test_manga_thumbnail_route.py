@@ -49,6 +49,9 @@ async def test_thumbnail_proxies_binary_and_cache_control(_settings):
     )
     from app.main import app
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        unauth = await ac.get("/api/v1/manga/23/thumbnail")
+        assert unauth.status_code == 401
+        await ac.post("/api/auth/register", json={"username": "thumb_u1", "password": "password123"})
         r = await ac.get("/api/v1/manga/23/thumbnail")
     assert r.status_code == 200
     assert r.content == body
@@ -67,5 +70,6 @@ async def test_thumbnail_passes_through_upstream_status(_settings):
     )
     from app.main import app
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        await ac.post("/api/auth/register", json={"username": "thumb_u2", "password": "password123"})
         r = await ac.get("/api/v1/manga/9999/thumbnail")
     assert r.status_code == 404

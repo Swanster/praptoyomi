@@ -63,7 +63,7 @@ async def get_optional_user(request: Request) -> dict | None:
         return None
     async with get_db() as conn:
         cur = await conn.execute(
-            "SELECT s.user_id AS id, u.username AS username, u.created_at AS created_at "
+            "SELECT s.user_id AS id, u.username AS username, u.is_admin AS is_admin, u.created_at AS created_at "
             "FROM sessions s JOIN users u ON s.user_id = u.id "
             "WHERE s.token = ? AND datetime(s.expires_at) > datetime('now')",
             (token,),
@@ -71,7 +71,12 @@ async def get_optional_user(request: Request) -> dict | None:
         row = await cur.fetchone()
     if row is None:
         return None
-    return {"id": row["id"], "username": row["username"], "created_at": row["created_at"]}
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "is_admin": bool(row["is_admin"]),
+        "created_at": row["created_at"],
+    }
 
 
 async def get_current_user(user: dict | None = Depends(get_optional_user)) -> dict:
@@ -79,3 +84,10 @@ async def get_current_user(user: dict | None = Depends(get_optional_user)) -> di
     if user is None:
         raise APIError("not_authenticated", "Not authenticated", status_code=401)
     return user
+
+
+async def get_current_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    """Require an authenticated admin user."""
+    if not current_user.get("is_admin"):
+        raise APIError("forbidden", "Admin privileges required", status_code=403)
+    return current_user
