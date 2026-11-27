@@ -1,16 +1,30 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { browseCatalog, installExtension, syncCatalog } from '@/lib/api.client';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import type { CatalogSource } from '@/lib/types';
 
 export default function BrowsePage({ searchParams }: { searchParams: { q?: string; language?: string } }) {
+  const router = useRouter();
   const [sources, setSources] = useState<CatalogSource[]>([]);
+  const [q, setQ] = useState(searchParams.q ?? '');
+  const [language, setLanguage] = useState(searchParams.language ?? '');
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
   const [installingPkg, setInstallingPkg] = useState<string | null>(null);
 
   useEffect(() => {
+    setQ(searchParams.q ?? '');
+    setLanguage(searchParams.language ?? '');
+  }, [searchParams.q, searchParams.language]);
+
+  useEffect(() => {
     let cancelled = false;
     setError('');
+    setLoading(true);
     (async () => {
       try {
         const data = await browseCatalog({ q: searchParams.q, language: searchParams.language });
@@ -20,18 +34,32 @@ export default function BrowsePage({ searchParams }: { searchParams: { q?: strin
           setError(err instanceof Error ? err.message : 'Failed to load catalog');
           setSources([]);
         }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
   }, [searchParams.q, searchParams.language]);
 
+  function handleFilter(e: React.FormEvent) {
+    e.preventDefault();
+    const u = new URLSearchParams();
+    if (q.trim()) u.set('q', q.trim());
+    if (language.trim()) u.set('language', language.trim());
+    const qs = u.toString();
+    router.push(`/browse${qs ? `?${qs}` : ''}`);
+  }
+
   async function handleSync() {
     setError('');
+    setSyncing(true);
     try {
       await syncCatalog();
       setSources(await browseCatalog({ q: searchParams.q, language: searchParams.language }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sync failed');
+    } finally {
+      setSyncing(false);
     }
   }
 
@@ -49,36 +77,79 @@ export default function BrowsePage({ searchParams }: { searchParams: { q?: strin
   }
 
   return (
-    <div className="p-6 space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Browse Keiyoushi Catalog</h2>
-        <button className="px-3 py-1 rounded bg-zinc-800 text-sm" onClick={handleSync}>Sync catalog</button>
+    <div className="max-w-4xl mx-auto p-4 md:p-6 space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Browse Keiyoushi Catalog</h2>
+          <p className="text-xs text-muted">Install extensions onto your Suwayomi server</p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={handleSync} disabled={syncing}>
+          {syncing ? 'Syncing…' : 'Sync catalog'}
+        </Button>
       </div>
-      {error && <p className="text-red-500 text-sm">{error}</p>}
-      <form className="flex gap-2 text-sm" action="/browse">
-        <input name="q" defaultValue={searchParams.q ?? ''} placeholder="Search…"
-               className="bg-zinc-900 border border-zinc-800 px-2 py-1 rounded" />
-        <input name="language" defaultValue={searchParams.language ?? ''} placeholder="lang (en,id,...)"
-               className="bg-zinc-900 border border-zinc-800 px-2 py-1 rounded" />
-        <button className="px-2 py-1 rounded bg-zinc-800">Filter</button>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+          {error}
+        </div>
+      )}
+
+      <form className="flex flex-col sm:flex-row gap-2" onSubmit={handleFilter}>
+        <Input
+          name="q"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search extension name…"
+          className="h-9 flex-1"
+        />
+        <Input
+          name="language"
+          value={language}
+          onChange={(e) => setLanguage(e.target.value)}
+          placeholder="lang (en, id, ja)"
+          className="h-9 sm:w-40"
+        />
+        <Button type="submit" variant="secondary" size="sm">
+          Filter
+        </Button>
       </form>
-      {sources.length === 0 ? (
-        <p className="text-zinc-500 text-sm">No installable sources (or catalog not synced yet).</p>
+
+      {loading ? (
+        <div className="space-y-2">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div key={i} className="h-16 rounded-xl border border-line bg-surface animate-pulse" />
+          ))}
+        </div>
+      ) : sources.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-line bg-surface/50 p-6 text-sm text-muted">
+          No installable sources (or catalog not synced yet).
+        </div>
       ) : (
-        <ul className="divide-y divide-zinc-800">
+        <ul className="divide-y divide-line rounded-xl border border-line bg-surface overflow-hidden">
           {sources.map((s) => (
-            <li key={`${s.package_name}-${s.id}`} className="flex items-center justify-between py-2">
-              <div>
-                <div className="font-medium">{s.name}</div>
-                <div className="text-xs text-zinc-500">{s.package_name} • {s.language} • {s.content_warning}</div>
+            <li key={`${s.package_name}-${s.id}`} className="flex items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0">
+                <div className="font-medium text-sm truncate">{s.name}</div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-muted">
+                  <span className="truncate">{s.package_name}</span>
+                  <span>•</span>
+                  <span className="uppercase">{s.language}</span>
+                  {s.content_warning !== 'CONTENT_WARNING_NONE' && s.content_warning !== 'SAFE' && (
+                    <>
+                      <span>•</span>
+                      <span>{s.content_warning.replace('CONTENT_WARNING_', '')}</span>
+                    </>
+                  )}
+                </div>
               </div>
-              <button
-                className="px-2 py-1 rounded bg-zinc-800 text-sm disabled:opacity-50"
-                disabled={installingPkg === s.package_name}
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={installingPkg !== null}
                 onClick={() => handleInstall(s.package_name)}
               >
                 {installingPkg === s.package_name ? 'Installing…' : 'Install'}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>

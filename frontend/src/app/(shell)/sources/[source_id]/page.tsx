@@ -1,49 +1,120 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { popular, latest, search } from '@/lib/api.client';
 import { MangaCard } from '@/components/manga/MangaCard';
-import Link from 'next/link';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
 import type { Manga } from '@/lib/types';
 
-export default function SourcePage({ params, searchParams }: {
+export default function SourcePage({
+  params,
+  searchParams,
+}: {
   params: { source_id: string };
-  searchParams: { tab?: 'popular'|'latest'|'search'; q?: string; page?: string };
+  searchParams: { tab?: 'popular' | 'latest' | 'search'; q?: string; page?: string };
 }) {
+  const router = useRouter();
+  const sid = decodeURIComponent(params.source_id);
+  const tab = searchParams.tab ?? 'popular';
   const [mangas, setMangas] = useState<Manga[]>([]);
+  const [query, setQuery] = useState(searchParams.q ?? '');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setQuery(searchParams.q ?? '');
+  }, [searchParams.q]);
+
   useEffect(() => {
     let cancelled = false;
+    setError('');
+    setLoading(true);
     (async () => {
-      const sid = decodeURIComponent(params.source_id);
-      const tab = searchParams.tab ?? 'popular';
       const page = Number(searchParams.page ?? '1');
       try {
-        let data: any;
-        if (tab === 'search') data = await search(sid, searchParams.q ?? '', page);
-        else if (tab === 'latest') data = await latest(sid, page);
-        else data = await popular(sid, page);
+        const data =
+          tab === 'search'
+            ? await search(sid, searchParams.q ?? '', page)
+            : tab === 'latest'
+              ? await latest(sid, page)
+              : await popular(sid, page);
         if (!cancelled) setMangas(data.fetchSourceManga.mangas);
-      } catch {
-        if (!cancelled) setMangas([]);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load manga list');
+          setMangas([]);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [params.source_id, searchParams]);
-  const sid = decodeURIComponent(params.source_id);
+  }, [sid, tab, searchParams.q, searchParams.page]);
+
+  function handleSearch(e: React.FormEvent) {
+    e.preventDefault();
+    const u = new URLSearchParams({ tab: 'search', q: query.trim() });
+    router.push(`/sources/${encodeURIComponent(sid)}?${u.toString()}`);
+  }
+
   return (
-    <div className="p-6 space-y-4">
-      <div className="flex items-center gap-3 text-sm">
-        <Link href={`/sources/${encodeURIComponent(sid)}?tab=popular`} className={searchParams.tab === 'popular' ? 'underline' : ''}>Popular</Link>
-        <Link href={`/sources/${encodeURIComponent(sid)}?tab=latest`} className={searchParams.tab === 'latest' ? 'underline' : ''}>Latest</Link>
-        <form action={`/sources/${encodeURIComponent(sid)}`} className="ml-auto flex gap-1">
-          <input type="hidden" name="tab" value="search" />
-          <input name="q" defaultValue={searchParams.q ?? ''} placeholder="Search…"
-                 className="bg-zinc-900 border border-zinc-800 px-2 py-1 rounded" />
-          <button className="px-2 py-1 rounded bg-zinc-800">Go</button>
+    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="inline-flex rounded-lg border border-line bg-surface p-1 self-start">
+          {(['popular', 'latest'] as const).map((t) => (
+            <Link
+              key={t}
+              href={`/sources/${encodeURIComponent(sid)}?tab=${t}`}
+              className={cn(
+                'px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-colors',
+                tab === t ? 'bg-elevated text-fg' : 'text-muted hover:text-fg'
+              )}
+            >
+              {t}
+            </Link>
+          ))}
+        </div>
+
+        <form onSubmit={handleSearch} className="sm:ml-auto flex gap-2 w-full sm:w-auto">
+          <Input
+            name="q"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search manga…"
+            className="h-9 sm:w-64"
+          />
+          <Button type="submit" variant="secondary" size="sm">
+            Search
+          </Button>
         </form>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-        {mangas.map((m) => <MangaCard key={m.id} sourceId={sid} manga={m} />)}
-      </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => (
+            <div key={i} className="aspect-[2/3] rounded-lg border border-line bg-surface animate-pulse" />
+          ))}
+        </div>
+      ) : mangas.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-line bg-surface/50 p-6 text-sm text-muted">
+          No manga found.
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+          {mangas.map((m) => (
+            <MangaCard key={m.id} sourceId={sid} manga={m} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
