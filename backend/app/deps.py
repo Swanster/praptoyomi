@@ -56,15 +56,11 @@ def suwayomi_dep(http: httpx.AsyncClient = Depends(http_dep)) -> SuwayomiClient:
     return SuwayomiClient(config.settings.suwayomi_api_url, http)
 
 
-async def get_current_user(request: Request) -> dict:
-    """Resolve the logged-in user from the session_token cookie.
-
-    Raises 401 if no cookie, unknown token, or expired session.
-    Returns {"id": int, "username": str, "created_at": str}.
-    """
+async def get_optional_user(request: Request) -> dict | None:
+    """Resolve the logged-in user from the session_token cookie, or None."""
     token = request.cookies.get("session_token")
     if not token:
-        raise APIError("not_authenticated", "Not authenticated", status_code=401)
+        return None
     async with get_db() as conn:
         cur = await conn.execute(
             "SELECT s.user_id AS id, u.username AS username, u.created_at AS created_at "
@@ -74,5 +70,12 @@ async def get_current_user(request: Request) -> dict:
         )
         row = await cur.fetchone()
     if row is None:
-        raise APIError("not_authenticated", "Not authenticated", status_code=401)
+        return None
     return {"id": row["id"], "username": row["username"], "created_at": row["created_at"]}
+
+
+async def get_current_user(user: dict | None = Depends(get_optional_user)) -> dict:
+    """Require a logged-in user from the session_token cookie."""
+    if user is None:
+        raise APIError("not_authenticated", "Not authenticated", status_code=401)
+    return user

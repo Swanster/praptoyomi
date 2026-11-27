@@ -33,3 +33,15 @@ async def list_continue_reading(user_id: int = 1, limit: int = 20) -> list[dict]
         )
         rows = await cur.fetchall()
     return [dict(r) for r in rows]
+
+
+async def get_manga_progress(user_id: int, manga_id: int) -> dict[int, dict]:
+    """Return {chapter_id: {chapter_id, last_page, is_completed}} for a user and manga."""
+    async with get_db() as conn:
+        cur = await conn.execute(
+            "SELECT chapter_id, last_page, is_completed FROM reading_progress "
+            "WHERE user_id = ? AND manga_id = ? ORDER BY updated_at ASC",
+            (user_id, manga_id),
+        )
+        rows = await cur.fetchall()
+    return {int(r["chapter_id"]): dict(r) for r in rows}

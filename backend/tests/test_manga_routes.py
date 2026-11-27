@@ -46,3 +46,49 @@ async def test_get_manga_uses_fetchMangaAndChapters_with_required_bools():
     assert "fetchManga: true" in body
     assert "fetchChapters: true" in body
     assert "chapters(first:" not in body
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_get_manga_overlays_per_user_reading_progress():
+    respx.post(SUW).mock(return_value=Response(200, json={
+        "data": {"fetchMangaAndChapters": {
+            "manga": {"id": 1, "title": "Overgeared", "sourceId": "a:en", "inLibrary": False},
+            "chapters": [
+                {"id": 9, "name": "Ch. 1", "chapterNumber": 1, "pageCount": 10,
+                 "uploadDate": "1732636800000", "lastPageRead": 7, "url": "u1", "sourceOrder": 1},
+                {"id": 10, "name": "Ch. 2", "chapterNumber": 2, "pageCount": 12,
+                 "uploadDate": "1732723200000", "lastPageRead": 7, "url": "u2", "sourceOrder": 2},
+            ],
+        }}
+    }))
+    from app.services.progress import upsert_progress
+
+    user_a = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    user_b = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    try:
+        await user_a.post("/api/auth/register", json={"username": "alice", "password": "password123"})
+        await user_b.post("/api/auth/register", json={"username": "bob", "password": "password123"})
+        me_a = (await user_a.get("/api/auth/me")).json()
+        await upsert_progress("a:en", 1, 9, last_page=10, total_pages=10, user_id=me_a["id"])
+        await upsert_progress("a:en", 1, 10, last_page=3, total_pages=12, user_id=me_a["id"])
+
+        ra = await user_a.get("/api/manga/1")
+        assert ra.status_code == 200
+        chs_a = ra.json()["fetchMangaAndChapters"]["chapters"]
+        assert chs_a[0]["isRead"] is True
+        assert chs_a[0]["lastPageRead"] == 10
+        assert chs_a[0]["uploadDate"] == "1732636800000"
+        assert chs_a[1]["isRead"] is False
+        assert chs_a[1]["lastPageRead"] == 3
+
+        rb = await user_b.get("/api/manga/1")
+        assert rb.status_code == 200
+        chs_b = rb.json()["fetchMangaAndChapters"]["chapters"]
+        assert chs_b[0]["isRead"] is False
+        assert chs_b[0]["lastPageRead"] == 0
+        assert chs_b[1]["isRead"] is False
+        assert chs_b[1]["lastPageRead"] == 0
+    finally:
+        await user_a.aclose()
+        await user_b.aclose()
