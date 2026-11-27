@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
@@ -39,7 +40,13 @@ export default function RegisterPage() {
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        throw new Error(j?.error?.message ?? j?.detail ?? 'Registration failed');
+        const detailMsg =
+          typeof j?.detail === 'string'
+            ? j.detail
+            : Array.isArray(j?.detail)
+              ? j.detail[0]?.msg
+              : undefined;
+        throw new Error(j?.error?.message ?? detailMsg ?? 'Registration failed');
       }
       await checkSession();
       router.replace('/');
@@ -51,30 +58,73 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="flex items-center justify-center min-h-screen">
-      <form onSubmit={handleSubmit} className="space-y-4 w-80">
-        <h1 className="text-2xl font-bold">Sign up</h1>
-        {error && <p className="text-red-500 text-sm">{error}</p>}
-        <div>
-          <Label htmlFor="username">Username</Label>
-          <Input id="username" value={username} onChange={(e) => setUsername(e.target.value)} required minLength={3} />
+    <div className="min-h-screen flex items-center justify-center px-4 py-8 bg-bg">
+      <div className="w-full max-w-sm rounded-xl border border-line bg-surface p-6 space-y-6">
+        <div className="flex items-center gap-3">
+          <span className="h-9 w-9 rounded-lg bg-accent text-accent-fg font-bold text-base flex items-center justify-center shrink-0">
+            K
+          </span>
+          <div>
+            <h1 className="text-lg font-semibold leading-tight">Create an account</h1>
+            <p className="text-xs text-muted">Sync your library &amp; reading progress</p>
+          </div>
         </div>
-        <div>
-          <Label htmlFor="password">Password</Label>
-          <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
-        </div>
-        <div>
-          <Label htmlFor="confirm">Confirm password</Label>
-          <Input id="confirm" type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-        </div>
-        <Button type="submit" disabled={submitting}>
-          {submitting ? 'Creating account...' : 'Create account'}
-        </Button>
-        <p className="text-xs text-zinc-500">
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+              {error}
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <Label htmlFor="username">Username</Label>
+            <Input
+              id="username"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+              minLength={3}
+              maxLength={64}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="password">Password</Label>
+            <Input
+              id="password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={6}
+              maxLength={128}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="confirm">Confirm password</Label>
+            <Input
+              id="confirm"
+              type="password"
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              required
+              maxLength={128}
+            />
+          </div>
+          <Button type="submit" disabled={submitting} className="w-full">
+            {submitting ? 'Creating account…' : 'Create account'}
+          </Button>
+        </form>
+
+        <p className="text-xs text-muted text-center">
           Already have an account?{' '}
-          <a href="/login" className="underline">Log in</a>
+          <Link href="/login" className="text-fg font-medium underline underline-offset-4 hover:text-accent">
+            Log in
+          </Link>
         </p>
-      </form>
+      </div>
     </div>
   );
 }

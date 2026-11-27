@@ -1,32 +1,74 @@
 'use client';
 import Link from 'next/link';
-import { BookOpen, Settings, Compass, Home, LogOut } from 'lucide-react';
+import { usePathname } from 'next/navigation';
+import { LogOut } from 'lucide-react';
 import { useUiStore } from '@/stores/ui';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
-const nav = [
-  { href: '/', label: 'Home', icon: Home },
-  { href: '/sources', label: 'Sources', icon: Compass },
-  { href: '/browse', label: 'Browse', icon: BookOpen },
-  { href: '/settings', label: 'Settings', icon: Settings },
-];
+import { NAV_ITEMS, isNavActive } from './nav';
+
 export function Sidebar() {
+  const pathname = usePathname();
   const open = useUiStore((s) => s.sidebarOpen);
-  const { logout, isAuthenticated } = useAuth();
+  const { logout, isAuthenticated, user } = useAuth();
+
   return (
-    <aside className={cn('border-r border-zinc-800 h-screen sticky top-0 transition-all', open ? 'w-56' : 'w-14')}>
-      <nav className="p-2 space-y-1">
-        {nav.map(({ href, label, icon: Icon }) => (
-          <Link key={href} href={href} className="flex items-center gap-2 p-2 rounded hover:bg-zinc-800">
-            <Icon size={18} />{open && <span>{label}</span>}
-          </Link>
-        ))}
-        {isAuthenticated && (
-          <button onClick={logout} className="flex items-center gap-2 p-2 rounded hover:bg-zinc-800 w-full text-left">
-            <LogOut size={18} />{open && <span>Logout</span>}
-          </button>
-        )}
+    <aside
+      className={cn(
+        'hidden md:flex flex-col border-r border-line bg-surface h-screen sticky top-0 shrink-0 transition-[width] duration-200',
+        open ? 'w-56' : 'w-16'
+      )}
+    >
+      <div className="h-14 border-b border-line px-3 flex items-center gap-2.5">
+        <span className="h-7 w-7 rounded-md bg-accent text-accent-fg font-bold text-sm flex items-center justify-center shrink-0">
+          K
+        </span>
+        {open && <span className="font-semibold tracking-tight text-base">Komik</span>}
+      </div>
+
+      <nav className="p-2.5 space-y-1 flex-1">
+        {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+          const active = isNavActive(pathname, href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              title={open ? undefined : label}
+              className={cn(
+                'flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-sm font-medium transition-colors',
+                active
+                  ? 'bg-elevated text-fg border-l-2 border-accent'
+                  : 'text-muted hover:text-fg hover:bg-elevated/60',
+                !open && 'justify-center px-0'
+              )}
+            >
+              <Icon size={18} className={active ? 'text-accent shrink-0' : 'shrink-0'} />
+              {open && <span>{label}</span>}
+            </Link>
+          );
+        })}
       </nav>
+
+      {isAuthenticated && (
+        <div className="p-2.5 border-t border-line space-y-1">
+          {open && user?.username && (
+            <div className="px-2.5 py-1 text-xs text-muted truncate">
+              Signed in as <span className="text-fg font-medium">{user.username}</span>
+            </div>
+          )}
+          <button
+            onClick={logout}
+            title={open ? undefined : 'Logout'}
+            className={cn(
+              'flex items-center gap-3 px-2.5 py-2 rounded-lg text-sm text-muted hover:text-fg hover:bg-elevated w-full transition-colors',
+              !open && 'justify-center px-0'
+            )}
+          >
+            <LogOut size={18} className="shrink-0" />
+            {open && <span>Logout</span>}
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

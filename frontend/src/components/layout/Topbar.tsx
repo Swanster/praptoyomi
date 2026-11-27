@@ -1,16 +1,41 @@
 'use client';
-import { Menu } from 'lucide-react';
+import Link from 'next/link';
+import { LogOut, Menu } from 'lucide-react';
 import { useUiStore } from '@/stores/ui';
+import { useAuth } from '@/lib/auth';
 import { ThemeToggle } from './ThemeToggle';
+
 export function Topbar() {
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const { logout, isAuthenticated } = useAuth();
+
   return (
-    <header className="h-12 border-b border-zinc-800 flex items-center px-3 gap-2 sticky top-0 bg-bg z-10">
-      <button aria-label="Toggle sidebar" onClick={toggleSidebar} className="p-2 rounded hover:bg-zinc-800">
+    <header className="h-14 border-b border-line flex items-center px-3 md:px-5 gap-2 sticky top-0 bg-bg/90 backdrop-blur z-20">
+      <button
+        aria-label="Toggle sidebar"
+        onClick={toggleSidebar}
+        className="hidden md:inline-flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:text-fg hover:bg-elevated transition-colors"
+      >
         <Menu size={18} />
       </button>
-      <h1 className="font-semibold">Komik</h1>
-      <div className="ml-auto"><ThemeToggle /></div>
+      <Link href="/" className="md:hidden flex items-center gap-2 font-semibold tracking-tight">
+        <span className="h-7 w-7 rounded-md bg-accent text-accent-fg font-bold text-sm flex items-center justify-center">
+          K
+        </span>
+        <span>Komik</span>
+      </Link>
+      <div className="ml-auto flex items-center gap-1">
+        <ThemeToggle />
+        {isAuthenticated && (
+          <button
+            aria-label="Logout"
+            onClick={logout}
+            className="md:hidden h-10 w-10 inline-flex items-center justify-center rounded-lg text-muted hover:text-fg hover:bg-elevated transition-colors"
+          >
+            <LogOut size={18} />
+          </button>
+        )}
+      </div>
     </header>
   );
 }
