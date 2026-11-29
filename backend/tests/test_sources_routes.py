@@ -30,12 +30,15 @@ SUW = "http://suwayomi:4567/api/graphql"
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_list_sources_filters_nsfw_off_with_contentWarning_SAFE(_settings):
+async def test_list_sources_filters_nsfw_off_in_python(_settings):
     respx.post(SUW).mock(return_value=Response(200, json={
         "data": {"sources": {"nodes": [
             {"id": "a:en", "displayName": "A", "name": "A", "lang": "en",
              "iconUrl": "i", "homeUrl": "h", "isNsfw": False, "contentWarning": "SAFE",
              "extension": {"pkgName": "x", "name": "X", "versionName": "1", "isInstalled": True}},
+            {"id": "b:en", "displayName": "B", "name": "B", "lang": "en",
+             "iconUrl": "i", "homeUrl": "h", "isNsfw": True, "contentWarning": "NSFW",
+             "extension": {"pkgName": "y", "name": "Y", "versionName": "1", "isInstalled": True}},
         ]}}
     }))
     ac = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
@@ -43,6 +46,7 @@ async def test_list_sources_filters_nsfw_off_with_contentWarning_SAFE(_settings)
     await ac.post("/api/auth/login", json={"username": "test", "password": "test1234"})
     r = await ac.get("/api/sources?nsfw=0")
     assert r.status_code == 200
+    assert [n["id"] for n in r.json()["sources"]["nodes"]] == ["a:en"]
     await ac.aclose()
     body = respx.calls.last.request.content.decode()
-    assert "contentWarning" in body and "SAFE" in body
+    assert "filter:" not in body

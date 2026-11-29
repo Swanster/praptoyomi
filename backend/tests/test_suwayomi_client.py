@@ -33,13 +33,19 @@ async def test_list_sources_sends_pkgName_field():
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_list_sources_nsfw_false_uses_contentWarning_SAFE():
-    route = respx.post(SUW).mock(return_value=gql({"data": {"sources": {"nodes": []}}}))
+async def test_list_sources_nsfw_false_filters_in_python_without_graphql_filter():
+    route = respx.post(SUW).mock(return_value=gql({"data": {"sources": {"nodes": [
+        {"id": "1:en", "isNsfw": False, "contentWarning": "SAFE"},
+        {"id": "2:en", "isNsfw": False, "contentWarning": "MIXED"},
+        {"id": "3:en", "isNsfw": True, "contentWarning": "NSFW"},
+        {"id": "4:en", "isNsfw": True, "contentWarning": "SAFE"},
+    ]}}}))
     async with AsyncClient() as http:
         c = SuwayomiClient(SUW, http)
-        await c.list_sources(nsfw=False)
+        result = await c.list_sources(nsfw=False)
     body = route.calls.last.request.content.decode()
-    assert "contentWarning" in body and "SAFE" in body
+    assert "filter:" not in body
+    assert [n["id"] for n in result["sources"]["nodes"]] == ["1:en"]
 
 
 @pytest.mark.asyncio

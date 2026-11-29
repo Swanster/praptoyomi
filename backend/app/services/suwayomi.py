@@ -24,31 +24,27 @@ class SuwayomiClient:
         return body["data"]
 
     async def list_sources(self, lang: list[str] | None = None, nsfw: bool | None = None) -> dict:
-        # Only filter at the GraphQL layer is NSFW. Language filtering is
-        # intentionally Python-side (see Task 3 interface comment) because
-        # SourceConditionInput.lang is a scalar String and SourceFilterInput.lang
-        # is a StringFilterInput without a top-level `in: [...]` shorthand.
-        # `lang` is NOT selected here either; callers (services/sources.py) read
-        # it from the encoded `id` ("{sourceId}:{lang}") if they need it.
-        filter_lines: list[str] = []
-        if nsfw is False:
-            filter_lines.append("contentWarning: {equalTo: SAFE}")
-        filter_str = ", ".join(filter_lines)
-        q = f"""
-        query {{
-          sources(
-            first: 200
-            {", filter: {{" + filter_str + "}}" if filter_str else ""}
-          ) {{
-            nodes {{
+        # Filter NSFW in Python rather than GraphQL: Suwayomi's sources(filter:
+        # {contentWarning: ...}) rejects/errors on the upstream query, and lang
+        # is already filtered Python-side.
+        q = """
+        query {
+          sources(first: 200) {
+            nodes {
               id displayName name iconUrl homeUrl
               isNsfw contentWarning isConfigurable
-              extension {{ pkgName name versionName isInstalled }}
-            }}
-          }}
-        }}
+              extension { pkgName name versionName isInstalled }
+            }
+          }
+        }
         """
-        return await self._exec(q)
+        data = await self._exec(q)
+        if nsfw is False and data.get("sources"):
+            data["sources"]["nodes"] = [
+                n for n in (data["sources"].get("nodes") or [])
+                if not n.get("isNsfw") and n.get("contentWarning") in (None, "", "SAFE")
+            ]
+        return data
 
     async def get_source(self, source_id: str) -> dict:
         q = """
