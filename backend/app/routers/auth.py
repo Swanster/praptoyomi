@@ -99,59 +99,63 @@ async def register(
     if not config.settings.allow_registration:
         raise APIError("registration_disabled", "Registration is disabled", status_code=403)
     async with get_db() as conn:
-        cur = await conn.execute(
-            "SELECT id FROM users WHERE username = ?", (body.username,)
-        )
-        if await cur.fetchone():
-            raise APIError("username_taken", "Username already taken", status_code=409)
-        count_row = await (await conn.execute("SELECT COUNT(*) FROM users")).fetchone()
-        user_count = count_row[0] if count_row else 0
-        is_first_user = user_count == 0
-
-        must_check_invite = bool(config.settings.invite_code) or (
-            not is_first_user and config.settings.require_invite
-        )
-        if must_check_invite:
-            candidate = (body.invite_code or "").strip()
-            static_ok = bool(config.settings.invite_code) and hmac.compare_digest(
-                candidate, config.settings.invite_code
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = await conn.execute(
+                "SELECT id FROM users WHERE username = ?", (body.username,)
             )
-            if not static_ok:
-                if not candidate:
-                    raise APIError(
-                        "invalid_invite_code",
-                        "Invalid or expired invite code",
-                        status_code=403,
-                    )
-                upd = await conn.execute(
-                    "UPDATE invite_codes "
-                    "SET uses_count = uses_count + 1 "
-                    "WHERE code_hash = ? "
-                    "  AND revoked_at IS NULL "
-                    "  AND uses_count < max_uses "
-                    "  AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))",
-                    (_hash_invite_code(candidate),),
-                )
-                if upd.rowcount != 1:
-                    await conn.rollback()
-                    raise APIError(
-                        "invalid_invite_code",
-                        "Invalid or expired invite code",
-                        status_code=403,
-                    )
+            if await cur.fetchone():
+                raise APIError("username_taken", "Username already taken", status_code=409)
+            count_row = await (await conn.execute("SELECT COUNT(*) FROM users")).fetchone()
+            user_count = count_row[0] if count_row else 0
+            is_first_user = user_count == 0
 
-        is_admin = 1 if is_first_user else 0
-        password_hash = _hash_password(body.password)
-        cur = await conn.execute(
-            "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?)",
-            (body.username, password_hash, is_admin),
-        )
-        await _issue_session(conn, cur.lastrowid, request, response)
-        return AuthResponse(
-            ok=True,
-            username=body.username,
-            is_admin=bool(is_admin),
-        ).model_dump()
+            must_check_invite = bool(config.settings.invite_code) or (
+                not is_first_user and config.settings.require_invite
+            )
+            if must_check_invite:
+                candidate = (body.invite_code or "").strip()
+                static_ok = bool(config.settings.invite_code) and hmac.compare_digest(
+                    candidate, config.settings.invite_code
+                )
+                if not static_ok:
+                    if not candidate:
+                        raise APIError(
+                            "invalid_invite_code",
+                            "Invalid or expired invite code",
+                            status_code=403,
+                        )
+                    upd = await conn.execute(
+                        "UPDATE invite_codes "
+                        "SET uses_count = uses_count + 1 "
+                        "WHERE code_hash = ? "
+                        "  AND revoked_at IS NULL "
+                        "  AND uses_count < max_uses "
+                        "  AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))",
+                        (_hash_invite_code(candidate),),
+                    )
+                    if upd.rowcount != 1:
+                        raise APIError(
+                            "invalid_invite_code",
+                            "Invalid or expired invite code",
+                            status_code=403,
+                        )
+
+            is_admin = 1 if is_first_user else 0
+            password_hash = _hash_password(body.password)
+            cur = await conn.execute(
+                "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?)",
+                (body.username, password_hash, is_admin),
+            )
+            await _issue_session(conn, cur.lastrowid, request, response)
+            return AuthResponse(
+                ok=True,
+                username=body.username,
+                is_admin=bool(is_admin),
+            ).model_dump()
+        except Exception:
+            await conn.rollback()
+            raise
 
 
 @router.post("/login")

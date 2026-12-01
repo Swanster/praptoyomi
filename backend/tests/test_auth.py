@@ -353,3 +353,51 @@ async def test_legacy_users_table_migration_adds_is_admin(tmp_path, monkeypatch)
     async with get_db() as conn:
         row = await (await conn.execute("SELECT is_admin FROM users WHERE id = 1")).fetchone()
         assert row["is_admin"] == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_first_user_registration_grants_only_one_admin(tmp_path, monkeypatch):
+    import asyncio
+    from app.config import Settings
+    import app.config as cfg
+    from app.db.session import init_db, get_db
+    from app.deps import startup, shutdown
+
+    monkeypatch.setenv("KOMIK_DB_PATH", str(tmp_path / "race.db"))
+    monkeypatch.delenv("KOMIK_REQUIRE_INVITE", raising=False)
+    cfg.settings = Settings()
+    await init_db()
+    await startup()
+    try:
+        # Both requests enter register() before either commits; await asyncio.sleep
+        # inside _hash_password ensures overlap at the check/insert window if not serialized.
+        import app.routers.auth as auth_router
+        orig_hash = auth_router._hash_password
+
+        def slow_hash(pw: str) -> str:
+            import time
+            time.sleep(0.05)
+            return orig_hash(pw)
+
+        monkeypatch.setattr(auth_router, "_hash_password", slow_hash)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c1, \
+                   AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c2:
+            r1, r2 = await asyncio.gather(
+                c1.post("/api/auth/register", json={"username": "race1", "password": PASSWORD}),
+                c2.post("/api/auth/register", json={"username": "race2", "password": PASSWORD}),
+            )
+        statuses = sorted([r1.status_code, r2.status_code])
+        assert statuses == [200, 403]
+        async with get_db() as conn:
+            row = await (await conn.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1")).fetchone()
+            assert row[0] == 1
+    finally:
+        await shutdown()
+
+
+@pytest.mark.asyncio
+async def test_register_rejects_short_password_under_8_chars(db_path):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        r = await ac.post("/api/auth/register", json={"username": _unique_username(), "password": "short77"})
+        assert r.status_code == 422
