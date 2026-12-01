@@ -2,6 +2,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app.deps import get_current_user
+from app.errors import APIError
 from app.services import settings as s
 from app.schemas.settings import SettingIn, SettingOut
 
@@ -24,5 +25,8 @@ async def get_one(key: str, current_user: dict = Depends(get_current_user)):
 
 @router.put("/{key}")
 async def set_one(key: str, body: SettingIn, current_user: dict = Depends(get_current_user)) -> dict:
-    await s.set_setting(key, body.value, user_id=current_user["id"])
+    try:
+        await s.set_setting(key, body.value, user_id=current_user["id"])
+    except ValueError as exc:
+        raise APIError("invalid_setting", str(exc), status_code=400)
     return {"ok": True, "key": key, "value": body.value}

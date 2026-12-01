@@ -1,4 +1,5 @@
 from __future__ import annotations
+from collections import OrderedDict
 import os
 from typing import AsyncIterator
 
@@ -9,9 +10,19 @@ from app.errors import APIError
 from app.services.suwayomi import SuwayomiClient
 
 
-# In-memory map: (chapter_id, page_index) -> Suwayomi-relative page path.
+# Bounded in-memory LRU map: (chapter_id, page_index) -> Suwayomi-relative page path.
 # Populated by fetch_and_rewrite; read by stream_page_image.
-_paths: dict[tuple[int, int], str] = {}
+MAX_CACHED_PATHS = 10_000
+_paths: OrderedDict[tuple[int, int], str] = OrderedDict()
+
+
+def _remember_path(key: tuple[int, int], suwayomi_path: str) -> None:
+    if key in _paths:
+        _paths.move_to_end(key)
+    else:
+        while len(_paths) >= MAX_CACHED_PATHS:
+            _paths.popitem(last=False)
+    _paths[key] = suwayomi_path
 
 
 # Base URL the streaming proxy uses to fetch from Suwayomi. Module-level
@@ -35,7 +46,7 @@ async def fetch_and_rewrite(chapter_id: int, suwayomi: SuwayomiClient) -> dict:
 
     pages_out: list[str] = []
     for i, suwayomi_path in enumerate(raw_pages):
-        _paths[(chapter_id, i)] = suwayomi_path
+        _remember_path((chapter_id, i), suwayomi_path)
         pages_out.append(f"/api/chapter/{chapter_id}/page/{i}")
 
     return {

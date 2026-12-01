@@ -80,3 +80,33 @@ async def test_stream_page_image_404_for_unknown_index():
             async for _ in stream_page_image(999, 0, c, http):
                 pass
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_fetch_and_rewrite_evicts_oldest_paths_over_cap(monkeypatch):
+    import app.services.pages as pages_svc
+    _paths.clear()
+    monkeypatch.setattr(pages_svc, "MAX_CACHED_PATHS", 3)
+    respx.post(SUW).mock(side_effect=[
+        gql({"data": {"fetchChapterPages": {
+            "pages": ["/p/10/0", "/p/10/1"],
+            "chapter": {"id": 10, "mangaId": 1, "pageCount": 2},
+        }}}),
+        gql({"data": {"fetchChapterPages": {
+            "pages": ["/p/11/0", "/p/11/1"],
+            "chapter": {"id": 11, "mangaId": 1, "pageCount": 2},
+        }}}),
+    ])
+    try:
+        async with AsyncClient() as http:
+            c = SuwayomiClient(SUW, http)
+            await fetch_and_rewrite(10, c)
+            await fetch_and_rewrite(11, c)
+        assert len(_paths) == 3
+        assert (10, 0) not in _paths
+        assert (10, 1) in _paths
+        assert (11, 0) in _paths
+        assert (11, 1) in _paths
+    finally:
+        _paths.clear()

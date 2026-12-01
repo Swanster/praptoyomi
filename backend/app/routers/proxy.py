@@ -26,7 +26,7 @@ async def proxy_image(
         stream_image(url, referer, allowed, http),
         media_type="image/jpeg",
         headers={
-            "Cache-Control": "public, max-age=86400, immutable",
+            "Cache-Control": "private, max-age=86400, immutable",
             "X-Content-Type-Options": "nosniff",
         },
     )

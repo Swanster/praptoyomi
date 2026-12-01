@@ -27,7 +27,7 @@ async def get_page(
         generator,
         media_type="image/jpeg",
         headers={
-            "Cache-Control": "public, max-age=86400, immutable",
+            "Cache-Control": "private, max-age=86400, immutable",
             "X-Content-Type-Options": "nosniff",
         },
     )

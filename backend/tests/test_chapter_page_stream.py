@@ -47,7 +47,7 @@ async def test_page_stream_proxies_to_suwayomi_and_returns_bytes():
             r = await ac.get("/api/chapter/9/page/0")
             assert r.status_code == 200
             assert r.content == b"\xff\xd8FAKE"
-            assert r.headers["cache-control"] == "public, max-age=86400, immutable"
+            assert r.headers["cache-control"] == "private, max-age=86400, immutable"
             assert r.headers["x-content-type-options"] == "nosniff"
     finally:
         clear_chapter_cache(9)

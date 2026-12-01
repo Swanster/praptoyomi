@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class SettingOut(BaseModel):
@@ -7,4 +7,4 @@ class SettingOut(BaseModel):
 
 
 class SettingIn(BaseModel):
-    value: str
+    value: str = Field(max_length=256)
