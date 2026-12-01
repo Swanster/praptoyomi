@@ -73,3 +73,61 @@ async def test_thumbnail_passes_through_upstream_status(_settings):
         await ac.post("/api/auth/register", json={"username": "thumb_u2", "password": "password123"})
         r = await ac.get("/api/v1/manga/9999/thumbnail")
     assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_thumbnail_sets_nosniff_and_strips_mime_params(_settings):
+    body = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
+    respx.get("http://suwayomi:4567/api/v1/manga/24/thumbnail").mock(
+        return_value=Response(
+            200,
+            content=body,
+            headers={"content-type": "image/png; charset=binary"},
+        )
+    )
+    from app.main import app
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        await ac.post("/api/auth/register", json={"username": "thumb_u3", "password": "password123"})
+        r = await ac.get("/api/v1/manga/24/thumbnail")
+    assert r.status_code == 200
+    assert r.content == body
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["content-type"].startswith("image/png")
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("bad_mime", ["image/svg+xml", "text/html; charset=utf-8"])
+async def test_thumbnail_rejects_svg_and_html(_settings, bad_mime):
+    respx.get("http://suwayomi:4567/api/v1/manga/25/thumbnail").mock(
+        return_value=Response(
+            200,
+            content=b"<svg><script>alert(1)</script></svg>",
+            headers={"content-type": bad_mime},
+        )
+    )
+    from app.main import app
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        await ac.post("/api/auth/register", json={"username": "thumb_u4", "password": "password123"})
+        r = await ac.get("/api/v1/manga/25/thumbnail")
+    assert r.status_code == 502
+    assert r.json()["error"]["code"] == "upstream_error"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_thumbnail_rejects_oversize_content_length(_settings):
+    respx.get("http://suwayomi:4567/api/v1/manga/26/thumbnail").mock(
+        return_value=Response(
+            200,
+            content=b"",
+            headers={"content-type": "image/jpeg", "content-length": str(60 * 1024 * 1024)},
+        )
+    )
+    from app.main import app
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        await ac.post("/api/auth/register", json={"username": "thumb_u5", "password": "password123"})
+        r = await ac.get("/api/v1/manga/26/thumbnail")
+    assert r.status_code == 502
+    assert r.json()["error"]["code"] == "upstream_error"
