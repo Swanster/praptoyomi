@@ -56,7 +56,7 @@ async def test_thumbnail_proxies_binary_and_cache_control(_settings):
     assert r.status_code == 200
     assert r.content == body
     assert r.headers["content-type"] == "image/png"
-    assert r.headers["cache-control"] == "max-age=86400"
+    assert r.headers["cache-control"] == "private, max-age=86400"
     assert suw.called
 
 
@@ -66,13 +66,15 @@ async def test_thumbnail_passes_through_upstream_status(_settings):
     # When Suwayomi returns 404 (e.g. manga not yet cached), the route
     # must propagate that — the frontend will fall back to the placeholder.
     respx.get("http://suwayomi:4567/api/v1/manga/9999/thumbnail").mock(
-        return_value=Response(404, content=b"", headers={"content-type": "text/plain"})
+        return_value=Response(404, content=b"not found", headers={"content-type": "text/plain"})
     )
     from app.main import app
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         await ac.post("/api/auth/register", json={"username": "thumb_u2", "password": "password123"})
         r = await ac.get("/api/v1/manga/9999/thumbnail")
     assert r.status_code == 404
+    assert r.content == b""
+    assert r.headers["x-content-type-options"] == "nosniff"
 
 
 @pytest.mark.asyncio
@@ -131,3 +133,39 @@ async def test_thumbnail_rejects_oversize_content_length(_settings):
         r = await ac.get("/api/v1/manga/26/thumbnail")
     assert r.status_code == 502
     assert r.json()["error"]["code"] == "upstream_error"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_thumbnail_rejects_redirect(_settings):
+    respx.get("http://suwayomi:4567/api/v1/manga/27/thumbnail").mock(
+        return_value=Response(302, headers={"location": "http://169.254.169.254/latest"})
+    )
+    from app.main import app
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        await ac.post("/api/auth/register", json={"username": "thumb_u6", "password": "password123"})
+        r = await ac.get("/api/v1/manga/27/thumbnail")
+    assert r.status_code == 502
+    assert r.json()["error"]["code"] == "upstream_error"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_thumbnail_aborts_chunked_stream_over_max_bytes(_settings, monkeypatch):
+    import app.routers.manga_thumbnail as thumb_router
+    from app.errors import APIError
+
+    async def _chunked():
+        yield b"012345"
+        yield b"6789ABCDEF"
+
+    monkeypatch.setattr(thumb_router, "MAX_THUMBNAIL_BYTES", 10)
+    respx.get("http://suwayomi:4567/api/v1/manga/28/thumbnail").mock(
+        return_value=Response(200, stream=_chunked(), headers={"content-type": "image/jpeg"})
+    )
+    from app.main import app
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        await ac.post("/api/auth/register", json={"username": "thumb_u7", "password": "password123"})
+        with pytest.raises(RuntimeError) as exc:
+            await ac.get("/api/v1/manga/28/thumbnail")
+    assert isinstance(exc.value.__cause__, APIError)

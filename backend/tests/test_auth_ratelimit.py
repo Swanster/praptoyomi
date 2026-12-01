@@ -37,10 +37,32 @@ def test_get_client_ip_ignores_forwarded_headers_unless_trusted():
     assert get_client_ip(req, trust_proxy_headers=True) == "203.0.113.9"
 
     req_xff = SimpleNamespace(
-        headers={"x-forwarded-for": "198.51.100.2, 10.0.0.1"},
+        headers={"x-forwarded-for": "198.51.100.2, 203.0.113.50"},
         client=SimpleNamespace(host="127.0.0.1"),
     )
-    assert get_client_ip(req_xff, trust_proxy_headers=True) == "198.51.100.2"
+    assert get_client_ip(req_xff, trust_proxy_headers=True) == "203.0.113.50"
+
+
+@pytest.mark.asyncio
+async def test_login_rate_limit_ignores_spoofed_proxy_headers_when_untrusted(db_path):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        for i in range(10):
+            r = await ac.post(
+                "/api/auth/login",
+                json={"username": "nobody", "password": "wrongpassword"},
+                headers={
+                    "CF-Connecting-IP": f"198.51.100.{i + 1}",
+                    "X-Forwarded-For": f"198.51.100.{i + 1}",
+                },
+            )
+            assert r.status_code == 401
+        blocked = await ac.post(
+            "/api/auth/login",
+            json={"username": "nobody", "password": "wrongpassword"},
+            headers={"CF-Connecting-IP": "198.51.100.99", "X-Forwarded-For": "198.51.100.99"},
+        )
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["code"] == "rate_limited"
 
 
 @pytest.mark.asyncio

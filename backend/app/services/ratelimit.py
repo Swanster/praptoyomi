@@ -47,12 +47,16 @@ class SlidingWindowLimiter:
 
 
 def get_client_ip(request: Request, trust_proxy_headers: bool) -> str:
-    """Resolve caller IP, trusting proxy headers only when explicitly enabled."""
+    """Resolve caller IP, trusting proxy headers only when explicitly enabled.
+
+    When enabled, assumes Cloudflare (which overwrites ``CF-Connecting-IP``) or a
+    trusted reverse proxy appending the peer address to ``X-Forwarded-For``.
+    """
     if trust_proxy_headers:
         cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
         if cf_ip:
             return cf_ip
-        xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-        if xff:
-            return xff
+        xff_parts = [p.strip() for p in (request.headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+        if xff_parts:
+            return xff_parts[-1]
     return request.client.host if getattr(request, "client", None) else "unknown"

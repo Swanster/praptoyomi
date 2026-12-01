@@ -63,8 +63,13 @@ async def get_thumbnail(
         await resp.aclose()
         raise APIError("upstream_error", "upstream thumbnail too large", status_code=502)
 
-    headers = {k: v for k, v in resp.headers.items() if k.lower() in {"cache-control"}}
-    headers["X-Content-Type-Options"] = "nosniff"
+    headers = {"X-Content-Type-Options": "nosniff"}
+    raw_cc = resp.headers.get("cache-control")
+    if raw_cc:
+        parts = [p.strip() for p in raw_cc.split(",") if p.strip() and p.strip().lower() != "public"]
+        if not any(p.lower() == "private" for p in parts):
+            parts.insert(0, "private")
+        headers["Cache-Control"] = ", ".join(parts)
 
     async def _iter():
         received = 0
