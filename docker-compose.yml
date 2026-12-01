@@ -17,6 +17,12 @@ services:
       - JDK_JAVA_OPTIONS=-Xmx768m
     volumes:
       - suwayomi_data:/data
+    # Verify startup on target host: if the image entrypoint drops privileges
+    # via gosu/su, add cap_add: ["SETUID", "SETGID", "CHOWN"].
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     restart: unless-stopped
 
 volumes:

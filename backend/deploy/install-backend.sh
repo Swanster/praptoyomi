@@ -46,6 +46,10 @@ SUWAYOMI_PAGE_BASE_URL=http://127.0.0.1:4567
 # JSON form. pydantic-settings v2 parses list[str] as JSON.
 CORS_ORIGINS=["https://komik.pages.dev"]
 PROXY_ALLOWED_HOSTS=["cdn.mangadex.org","uploads.mangadex.org","komiku.id","komikcast.id","komikstation.com"]
+KOMIK_COOKIE_SECURE=true
+KOMIK_ALLOW_REGISTRATION=true
+KOMIK_REQUIRE_INVITE=true
+KOMIK_TRUST_PROXY_HEADERS=true
 LOG_LEVEL=INFO
 EOF
 chmod 0640 "$ENV_FILE"

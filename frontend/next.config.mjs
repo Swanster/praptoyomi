@@ -15,5 +15,17 @@ const nextConfig = {
     const dest = process.env.BACKEND_URL ?? 'http://backend:8000';
     return [{ source: '/api/:path*', destination: `${dest}/api/:path*` }];
   },
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
+    ];
+  },
 };
 export default nextConfig;

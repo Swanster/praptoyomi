@@ -19,11 +19,12 @@ Environment="PATH=/opt/komik/backend/.venv/bin:/usr/local/bin:/usr/bin"
 Environment="PYTHONUNBUFFERED=1"
 EnvironmentFile=-/etc/komik/backend.env
 
-# Run via uv (preferred — keeps deps in sync with uv.lock):
-ExecStart=/usr/local/bin/uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port 8000
+# Run via uv (preferred — keeps deps in sync with uv.lock). Bind loopback
+# only; cloudflared / local reverse proxy forwards traffic over localhost.
+ExecStart=/usr/local/bin/uv run --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 # If you don't use uv, replace the line above with the venv binary:
-# ExecStart=/opt/komik/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+# ExecStart=/opt/komik/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 Restart=on-failure
 RestartSec=5
