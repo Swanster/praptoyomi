@@ -16,7 +16,7 @@ services:
       # the heap at 768 MB so Suwayomi fits on a 2 GB NUC with swap.
       - JDK_JAVA_OPTIONS=-Xmx768m
     volumes:
-      - suwayomi_data:/data
+      - suwayomi_data:/home/suwayomi/.local/share/Tachidesk
     # Verify startup on target host: if the image entrypoint drops privileges
     # via gosu/su, add cap_add: ["SETUID", "SETGID", "CHOWN"].
     security_opt:
