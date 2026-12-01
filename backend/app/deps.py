@@ -6,18 +6,23 @@ from app.db.session import get_db
 from app.errors import APIError
 
 from app import config
+from app.services.ratelimit import SlidingWindowLimiter
 from app.services.suwayomi import SuwayomiClient
 from app.services.cache import TTLCacheWrapper
 
 
 _http: httpx.AsyncClient | None = None
 _cache: TTLCacheWrapper | None = None
+_login_limiter: SlidingWindowLimiter | None = None
+_register_limiter: SlidingWindowLimiter | None = None
 
 
 async def startup() -> None:
-    global _http, _cache
+    global _http, _cache, _login_limiter, _register_limiter
     _http = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0))
     _cache = TTLCacheWrapper()
+    _login_limiter = SlidingWindowLimiter(max_requests=10, window_seconds=60)
+    _register_limiter = SlidingWindowLimiter(max_requests=10, window_seconds=60)
     # Best-effort: register the keiyoushi extension store on Suwayomi and
     # pull its extension list so the Browse -> Install path is hot on
     # first click. A failure here is non-fatal — the next
@@ -36,10 +41,12 @@ async def startup() -> None:
 
 
 async def shutdown() -> None:
-    global _http
+    global _http, _login_limiter, _register_limiter
     if _http:
         await _http.aclose()
         _http = None
+    _login_limiter = None
+    _register_limiter = None
 
 
 def http_dep() -> httpx.AsyncClient:
@@ -50,6 +57,20 @@ def http_dep() -> httpx.AsyncClient:
 def cache_dep() -> TTLCacheWrapper:
     assert _cache is not None
     return _cache
+
+
+def login_limiter_dep() -> SlidingWindowLimiter:
+    global _login_limiter
+    if _login_limiter is None:
+        _login_limiter = SlidingWindowLimiter(max_requests=10, window_seconds=60)
+    return _login_limiter
+
+
+def register_limiter_dep() -> SlidingWindowLimiter:
+    global _register_limiter
+    if _register_limiter is None:
+        _register_limiter = SlidingWindowLimiter(max_requests=10, window_seconds=60)
+    return _register_limiter
 
 
 def suwayomi_dep(http: httpx.AsyncClient = Depends(http_dep)) -> SuwayomiClient:

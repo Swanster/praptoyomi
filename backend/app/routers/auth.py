@@ -9,8 +9,14 @@ from fastapi import APIRouter, Depends, Request, Response
 
 from app import config
 from app.db.session import get_db
-from app.deps import get_current_admin, get_current_user
+from app.deps import (
+    get_current_admin,
+    get_current_user,
+    login_limiter_dep,
+    register_limiter_dep,
+)
 from app.errors import APIError
+from app.services.ratelimit import SlidingWindowLimiter, get_client_ip
 from app.schemas.auth import (
     AuthResponse,
     CreateInviteRequest,
@@ -95,9 +101,14 @@ async def register(
     body: RegisterRequest,
     request: Request,
     response: Response,
+    limiter: SlidingWindowLimiter = Depends(register_limiter_dep),
 ) -> dict:
     if not config.settings.allow_registration:
         raise APIError("registration_disabled", "Registration is disabled", status_code=403)
+    client_ip = get_client_ip(request, config.settings.trust_proxy_headers)
+    allowed, _ = limiter.check(client_ip)
+    if not allowed:
+        raise APIError("rate_limited", "Too many requests, try again later", status_code=429)
     async with get_db() as conn:
         await conn.execute("BEGIN IMMEDIATE")
         try:
@@ -163,7 +174,12 @@ async def login(
     body: LoginRequest,
     request: Request,
     response: Response,
+    limiter: SlidingWindowLimiter = Depends(login_limiter_dep),
 ) -> dict:
+    client_ip = get_client_ip(request, config.settings.trust_proxy_headers)
+    allowed, _ = limiter.check(client_ip)
+    if not allowed:
+        raise APIError("rate_limited", "Too many requests, try again later", status_code=429)
     async with get_db() as conn:
         cur = await conn.execute(
             "SELECT id, username, password_hash, is_admin FROM users WHERE username = ?",

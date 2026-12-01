@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     require_invite: bool = Field(default=True, alias="KOMIK_REQUIRE_INVITE")
     invite_code: str = Field(default="", alias="KOMIK_INVITE_CODE")
     cookie_secure: bool | None = Field(default=None, alias="KOMIK_COOKIE_SECURE")
+    trust_proxy_headers: bool = Field(default=False, alias="KOMIK_TRUST_PROXY_HEADERS")
 
     @field_validator("cors_origins", "proxy_allowed_hosts", mode="before")
     @classmethod
